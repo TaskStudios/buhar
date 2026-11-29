@@ -1,0 +1,164 @@
+"use strict";
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("fs");
+const os = require("os");
+const path = require("path");
+const vdf = require("../src/main/vdf");
+const versioning = require("../src/main/versioning");
+const { Core, ApiError } = require("../src/main/core");
+
+const FAKE = path.join(__dirname, "fake-steamcmd.js");
+
+test("vdf: app build", () => {
+  const depot = { id: "1001", path: "/tmp/oyun", exclude: ["*.pdb", "*.log"] };
+  const text = vdf.appBuild("1000", 'v1.2.0 - "tirnakli"\nnot', [depot], "/tmp/out", "beta", false);
+  assert.ok(text.includes('"AppID" "1000"'));
+  assert.ok(text.includes('"SetLive" "beta"'));
+  assert.ok(text.includes('"Preview" "0"'));
+  assert.ok(text.includes("\"Desc\" \"v1.2.0 - 'tirnakli' not\""));
+  assert.ok(text.includes('"1001" "depot_build_1001.vdf"'));
+  assert.equal(text.split("{").length, text.split("}").length);
+});
+
+test("vdf: depot build LocalPath goreli", () => {
+  const text = vdf.depotBuild({ id: "1001", path: "/tmp/oyun", exclude: ["*.pdb", "*.log"] });
+  assert.ok(text.includes('"LocalPath" "*"'));
+  assert.ok(text.includes(`"ContentRoot" "${path.resolve("/tmp/oyun") + path.sep}"`));
+  assert.equal(text.split('"FileExclusion"').length - 1, 2);
+});
+
+test("vdf: onizleme canliya almaz", () => {
+  const text = vdf.appBuild("1", "x", [{ id: "2", path: "/a" }], "/o", "beta", true);
+  assert.ok(!text.includes("SetLive"));
+  assert.ok(text.includes('"Preview" "1"'));
+});
+
+test("surum onerisi", () => {
+  assert.equal(versioning.suggest("").pick, "0.1.0");
+  assert.equal(versioning.suggest("", "0.8").pick, "0.8.0");
+  assert.equal(versioning.suggest("0.8", "", ["fix: kapi hatasi"]).pick, "0.8.1");
+  assert.equal(versioning.suggest("0.8.1", "", ["fix: x", "Yeni bolum eklendi"]).pick, "0.9.0");
+  assert.equal(versioning.suggest("0.8.1", "", ["feat!: kayit bicimi degisti"]).pick, "1.0.0");
+  assert.equal(versioning.suggest("1.2.3").pick, "1.2.4");
+  assert.equal(versioning.suggest("0.8.1", "1.0", ["fix: x"]).pick, "1.0.0");
+  assert.equal(versioning.suggest("0.8.1", "0.8.1", ["fix: x"]).pick, "0.8.2");
+  assert.equal(versioning.suggest("1.0.0", "", ["Envanter eklendi"]).pick, "1.1.0");
+  assert.equal(versioning.suggest("1.0.0", "", ["addressables fix"]).pick, "1.0.1");
+});
+
+function setup() {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "buhar-test-"));
+  const content = path.join(root, "build");
+  fs.mkdirSync(content);
+  fs.writeFileSync(path.join(content, "oyun.exe"), Buffer.alloc(2048));
+  process.env.BUHAR_STEAMCMD = FAKE;
+  process.env.FAKE_MODE = "ok";
+  const core = new Core({ dataDir: path.join(root, "data"), version: "test" });
+  core.saveSettings({ username: "deneme_kullanici" });
+  const { id } = core.saveProject({
+    name: "Deneme", appId: "1000", branches: ["beta"],
+    depots: [{ id: "1001", path: content, exclude: ["*.pdb"] }],
+  });
+  return { core, pid: id, root, content };
+}
+
+const finished = (core) => new Promise((resolve) => core.once("finished", resolve));
+
+test("yukleme kaydedilir", async () => {
+  const { core, pid } = setup();
+  const done = finished(core);
+  const events = [];
+  core.on("job", (s) => events.push(s));
+  await core.upload({ projectId: pid, version: "v1.0.0", notes: "ilk", branch: "beta" });
+  const e = await done;
+  assert.equal(e.status, "success");
+  assert.equal(e.buildId, "15234567");
+  assert.equal(e.version, "1.0.0");
+  assert.equal(e.branch, "beta");
+  assert.equal(e.files, 1);
+  assert.equal(core.store.project(pid).lastVersion, "1.0.0");
+  assert.ok(core.log(e.id).text.includes("BuildID"));
+  assert.ok(fs.existsSync(core.store.path("scripts", "depot_build_1001.vdf")));
+  assert.equal(core.job.stage, 4);
+  assert.ok(e.summary.includes("127 dosya eklendi, 44 değişti, 20 silindi"));
+  assert.ok(e.summary.includes("5.64 GB yeni"));
+  // Olaylardaki satirlar parca parca gelir ve birlestirince tam gunluk olur.
+  const lines = [];
+  for (const s of events) { assert.equal(s.from, lines.length); lines.push(...s.lines); }
+  assert.deepEqual(lines, core.job.lines);
+  assert.equal((await core.suggest(pid)).pick, "1.0.1");
+  await assert.rejects(core.upload({ projectId: pid, version: "1.0.0" }), ApiError);
+});
+
+test("onizleme surumu ilerletmez", async () => {
+  const { core, pid } = setup();
+  const done = finished(core);
+  await core.upload({ projectId: pid, version: "1.0.0", preview: true, branch: "beta" });
+  const e = await done;
+  assert.equal(e.status, "success");
+  assert.equal(e.preview, true);
+  assert.equal(e.branch, "");
+  assert.equal(core.store.project(pid).lastVersion, "");
+});
+
+test("giris yoksa basarisiz ve ipucu", async () => {
+  const { core, pid } = setup();
+  process.env.FAKE_MODE = "nologin";
+  const done = finished(core);
+  await core.upload({ projectId: pid, version: "1.0.0" });
+  const e = await done;
+  assert.equal(e.status, "failed");
+  assert.equal(core.job.needsLogin, true);
+  assert.equal(core.store.project(pid).lastVersion, "");
+});
+
+test("dogrulamalar", async () => {
+  const { core, pid, content } = setup();
+  for (const body of [
+    { projectId: pid, version: "" },
+    { projectId: pid, version: "1.0", branch: "default" },
+    { projectId: "yok", version: "1.0" },
+  ]) await assert.rejects(core.upload(body), ApiError);
+  assert.throws(() => core.saveProject({ name: "x", appId: "abc", depots: [{ id: "1", path: "/a" }] }), ApiError);
+  assert.throws(() => core.saveSettings({ username: "a b; rm" }), ApiError);
+  assert.throws(() => core.saveSettings({ accent: "red" }), ApiError);
+  assert.throws(() => core.saveSettings({ globalShortcut: "Ctrl+Alt+B; calc" }), ApiError);
+  fs.rmSync(path.join(content, "oyun.exe"));
+  await assert.rejects(core.upload({ projectId: pid, version: "1.0.0" }), ApiError);
+});
+
+test("ayarlar kismi kaydedilir, token disari verilmez", () => {
+  const { core } = setup();
+  core.saveSettings({ fontScale: 500, density: "compact", accent: "#AABBCC", theme: "yok" });
+  const s = core.state().settings;
+  assert.equal(s.fontScale, 140);
+  assert.equal(s.density, "compact");
+  assert.equal(s.accent, "#aabbcc");
+  assert.equal(s.theme, "buhar");
+  assert.equal(s.username, "deneme_kullanici");
+  core.saveSettings({ updateToken: "github_pat_" + "x".repeat(40) });
+  assert.equal(core.state().settings.hasUpdateToken, true);
+  assert.equal(core.state().settings.updateToken, undefined);
+  assert.equal(core.updateToken(), "github_pat_" + "x".repeat(40));
+});
+
+test("eski Buhar verisi ice aktarilir", () => {
+  const { core, root } = setup();
+  const old = path.join(root, "eski", "data");
+  fs.mkdirSync(path.join(old, "logs"), { recursive: true });
+  fs.writeFileSync(path.join(old, "config.json"), JSON.stringify({
+    settings: { username: "eski_ad", theme: "mor" },
+    projects: [{ id: "abc123", name: "Eski Oyun", appId: "5", depots: [{ id: "6", path: "C:/x", exclude: [] }], branches: [], lastVersion: "0.8.6" }],
+  }));
+  fs.writeFileSync(path.join(old, "history.json"), JSON.stringify([{ id: "e1", projectId: "abc123", version: "0.8.6", status: "success", startedAt: 1 }]));
+  fs.writeFileSync(path.join(old, "logs", "e1.log"), "gunluk\n");
+  const r = core.importLegacy(old);
+  assert.equal(r.projects, 1);
+  assert.equal(r.entries, 1);
+  assert.equal(core.store.project("abc123").lastVersion, "0.8.6");
+  assert.equal(core.log("e1").text, "gunluk\n");
+  assert.equal(core.store.settings.username, "deneme_kullanici"); // var olan korunur
+  const again = core.importLegacy(old);
+  assert.equal(again.projects + again.entries, 0);
+});
