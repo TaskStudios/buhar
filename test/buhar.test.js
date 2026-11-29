@@ -248,7 +248,8 @@ test("sdk: steamcmd guncelleme calisir, yukleme surerken engellenir", async () =
 });
 
 test("sdk: zip'ten kurulum ContentBuilder dosyalarini korur", { skip: !IS_WIN }, async () => {
-  const base = fs.mkdtempSync(path.join(os.tmpdir(), "buhar-sdkzip-"));
+  // CI'da TEMP kisa adlidir (RUNNER~1); Compress-Archive o zaman zip icindeki yollari bozar.
+  const base = fs.realpathSync.native(fs.mkdtempSync(path.join(fs.realpathSync.native(os.tmpdir()), "buhar-sdkzip-")));
   const root = path.join(base, "kurulu");
   const cmd = fakeSdk(root, "1.65");
   const cfg = path.join(path.dirname(cmd), "config", "config.vdf");

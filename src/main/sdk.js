@@ -116,15 +116,19 @@ async function installZip(zipPath, root) {
   }
 }
 
-// Zip icinde SDK genelde "sdk/" klasorundedir; Readme.txt'si olan ilk klasor.
-function findSdkDir(dir, depth = 0) {
-  if (readSdkVersion(dir)) return dir;
-  if (depth > 2) return "";
-  for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {
-    if (ent.isDirectory()) {
-      const f = findSdkDir(path.join(dir, ent.name), depth + 1);
-      if (f) return f;
+// Zip icinde SDK genelde "sdk/" klasorundedir. Steamworks Readme.txt'si olan en ust
+// klasoru genislik oncelikli arar (ic klasorlerdeki readme'ler yanlislikla secilmesin).
+function findSdkDir(dir) {
+  let level = [dir];
+  for (let depth = 0; depth < 12 && level.length; depth++) {
+    const next = [];
+    for (const d of level) {
+      if (readSdkVersion(d)) return d;
+      try {
+        for (const ent of fs.readdirSync(d, { withFileTypes: true })) if (ent.isDirectory()) next.push(path.join(d, ent.name));
+      } catch { /* okunamayan klasor */ }
     }
+    level = next;
   }
   return "";
 }
