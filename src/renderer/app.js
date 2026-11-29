@@ -9,6 +9,9 @@ let view = "project";    // project | settings
 let tab = "general";     // ayarlar sekmesi
 let job = null;          // ekranda gosterilen calisma
 let legacy = [];         // ice aktarilabilecek eski Buhar verileri
+let sdk = null;          // Steamworks SDK ve steamcmd surum bilgisi
+let sdkBusy = "";        // "" | steamcmd | zip
+let sdkArm = false;      // zip kurulumu icin ikinci tik bekleniyor
 const drafts = {};       // oyun basina form taslagi
 const scans = {};        // oyun basina klasor ozeti
 const suggests = {};     // oyun basina surum onerisi
@@ -61,6 +64,31 @@ function fmtDuration(s) {
   s = Math.round(s || 0);
   return s >= 60 ? Math.floor(s / 60) + " dk " + (s % 60) + " sn" : s + " sn";
 }
+// Kalan sure: kaba ve sakin ("yaklasik 4 dk"), saniye saniye zıplamaz.
+function fmtEta(s) {
+  if (s == null) return "";
+  if (s < 45) return "1 dakikadan az";
+  const m = Math.round(s / 60);
+  return m < 60 ? "yaklaşık " + m + " dk" : "yaklaşık " + Math.floor(m / 60) + " sa " + (m % 60) + " dk";
+}
+const fmtMB = (mb) => (mb >= 1024 ? (mb / 1024).toFixed(2).replace(".", ",") + " GB" : Math.round(mb) + " MB");
+
+// Asamanin ayrintisi: "Taranan 4,10 / 6,40 GB · 75 MB/sn"
+function phaseDetail(j) {
+  if (!j.phase || j.percent == null || j.mb == null) return "";
+  const total = j.percent > 0 ? j.mb * 100 / j.percent : null;
+  const what = j.phase === "scan" ? "Taranan" : "Yüklenen";
+  return `${what} ${fmtMB(j.mb)}${total ? " / " + fmtMB(total) : ""}${j.rate ? " · " + String(j.rate).replace(".", ",") + " MB/sn" : ""}`;
+}
+
+// Kalan sure cumlesi. Henuz baslamamis yukleme suresi onceki build'den tahmin edilir.
+function etaText(j) {
+  if (j.status !== "running") return "";
+  if (j.eta != null) return fmtEta(j.eta) + " kaldı";
+  if (j.phase === "scan" && j.etaScan != null) return "Tarama " + fmtEta(j.etaScan).replace("yaklaşık ", "~") + " · yükleme süresi tarama bitince belli olur";
+  return "Kalan süre hesaplanıyor…";
+}
+
 function fmtAgo(t) {
   const s = Math.round((Date.now() - t) / 1000);
   if (s < 60) return "az önce";
@@ -369,7 +397,7 @@ async function loadScan() {
 
 // ---- yukleme --------------------------------------------------------------
 function newJob(snap, extra) {
-  return { entryId: snap.entryId, status: "running", lines: [], next: 0, stage: 0, percent: null, elapsed: 0, ...extra };
+  return { entryId: snap.entryId, status: "running", lines: [], next: 0, stage: 0, percent: null, elapsed: 0, overall: null, eta: null, phase: "", mb: null, rate: null, ...extra };
 }
 
 async function startUpload(p) {
@@ -402,6 +430,8 @@ function onJob(snap) {
   Object.assign(job, {
     status: snap.status, elapsed: snap.elapsed, buildId: snap.buildId, hint: snap.hint,
     needsLogin: snap.needsLogin, stage: snap.stage || 0, summary: snap.summary || "", percent: snap.percent,
+    overall: snap.overall ?? null, eta: snap.eta ?? null, etaScan: snap.etaScan ?? null, etaUpload: snap.etaUpload ?? null,
+    phase: snap.phase || "", mb: snap.mb ?? null, rate: snap.rate ?? null, expect: snap.expect || null,
   });
   drawRun();
 }
@@ -451,7 +481,12 @@ function drawLoader() {
   if (running) {
     ring = `<div class="ring"></div>`;
     title = job.preview ? "Önizleme çalışıyor" : "v" + esc(job.version) + " Steam'e yükleniyor";
-    bar = job.percent != null ? `<div class="bar"><i style="width:${Math.max(2, Math.min(100, job.percent))}%"></i></div>` : `<div class="bar indet"><i></i></div>`;
+    const detail = phaseDetail(job);
+    bar = (job.overall != null && job.stage >= 1
+      ? `<div class="bar big"><i style="width:${Math.max(2, Math.min(100, job.overall))}%"></i></div>`
+      : `<div class="bar big indet"><i></i></div>`)
+      + `<div class="eta"><b>${job.overall != null && job.stage >= 1 ? "%" + job.overall : ""}</b><span>${esc(etaText(job))}</span></div>`
+      + (detail ? `<div class="help eta-detail">${esc(detail)}</div>` : "");
     actions = `<button class="btn" id="ldHide">Arka planda sürdür</button><button class="btn danger" id="ldCancel">İptal et</button>`;
   } else {
     const kind = job.status === "success" ? "ok" : job.status === "cancelled" ? "warn" : "bad";
@@ -491,7 +526,8 @@ function drawRun() {
   if (!job || job.projectId !== sel) { box.innerHTML = ""; return; }
   let head, note = "";
   if (job.status === "running") {
-    head = `<b><span class="spin"></span>${job.preview ? "Önizleme" : "v" + esc(job.version) + " yükleniyor"}… <span class="help">${esc(STAGES[job.stage] || "")} · ${fmtDuration(job.elapsed)}</span></b><span class="row"><button class="btn small" id="showLoader">Tam ekran</button><button class="btn small danger" id="cancelBtn">İptal et</button></span>`;
+    const eta = job.eta != null ? " · " + fmtEta(job.eta) + " kaldı" : "";
+    head = `<b><span class="spin"></span>${job.preview ? "Önizleme" : "v" + esc(job.version) + " yükleniyor"}… <span class="help">${esc(STAGES[job.stage] || "")}${job.overall != null && job.stage >= 1 ? " · %" + job.overall : ""}${eta} · ${fmtDuration(job.elapsed)}</span></b><span class="row"><button class="btn small" id="showLoader">Tam ekran</button><button class="btn small danger" id="cancelBtn">İptal et</button></span>`;
   } else {
     head = `<b>Son çalışma</b><button class="btn small ghost" id="closeRun">Kapat</button>`;
     note = resultNote();
@@ -551,10 +587,71 @@ function generalPane() {
       </div>
       <div class="err" id="sErr"></div>
     </div></section>
+    <section class="card" id="sdkCard">${sdkCard()}</section>
     <section class="card"><h2>Veriler</h2>
       ${setrow("Eski Buhar'dan içe aktar", "Python sürümünün <code>data</code> klasörünü seç; oyunlar, geçmiş ve günlükler kopyalanır. Var olan kayıtlar korunur.", `<button class="btn" id="sImport">Klasör seç…</button>`)}
       ${setrow("Veri klasörü", `<code>${esc(S.dataDir)}</code>`, `<button class="btn" id="sData">Gezgin'de aç</button>`)}
     </section>`;
+}
+
+// "23th July 2026" -> "23 Temmuz 2026"
+const AYLAR = { january: "Ocak", february: "Şubat", march: "Mart", april: "Nisan", may: "Mayıs", june: "Haziran", july: "Temmuz", august: "Ağustos", september: "Eylül", october: "Ekim", november: "Kasım", december: "Aralık" };
+function trDate(d) {
+  const m = /(\d{1,2})\w*\s+([A-Za-z]+)\s+(\d{4})/.exec(d || "");
+  return m && AYLAR[m[2].toLowerCase()] ? `${+m[1]} ${AYLAR[m[2].toLowerCase()]} ${m[3]}` : d || "";
+}
+
+function sdkCard() {
+  if (!sdk) return `<h2>Steamworks SDK</h2><div class="card-body help">Okunuyor…</div>`;
+  const cmd = sdk.steamcmd;
+  const busy = sdkBusy || sdk.busy;
+  const sdkText = sdk.version
+    ? `<b>v${esc(sdk.version)}</b>${sdk.date ? " · " + esc(trDate(sdk.date)) : ""}<br><code>${esc(sdk.root)}</code>`
+    : "Kurulu SDK bulunamadı. steamcmd, Steamworks SDK klasörünün içinde (tools/ContentBuilder/builder) olmalı.";
+  const zipBtn = sdk.root
+    ? `<button class="btn ${sdkArm ? "primary" : ""}" id="sdkZip" ${busy ? "disabled" : ""}>${busy === "zip" ? "Kuruluyor…" : sdkArm ? "Zip'i seç ve kur" : "İndirilen zip'ten güncelle"}</button>`
+    : "";
+  return `<h2>Steamworks SDK</h2>
+    ${setrow("Kurulu SDK", sdkText,
+      `<button class="btn" id="sdkPage">Yeni sürümü indir ↗</button>${zipBtn}`)}
+    ${sdkArm ? `<div class="help" style="padding:0 18px 12px">Steamworks'ten indirdiğin <code>steamworks_sdk_XXX.zip</code> dosyasını seç. Dosyalar SDK klasörüne kopyalanır; <code>tools/ContentBuilder</code> içindeki mevcut dosyalara (Steam girişin, betikler, çıktılar) dokunulmaz.</div>` : ""}
+    ${setrow("steamcmd", cmd
+      ? `Sürüm <b>${esc(cmd.build)}</b> · son çalışma ${esc(cmd.seenAt)}<br>Her yüklemenin başında kendini zaten günceller.`
+      : "Henüz çalıştırılmamış.",
+      `<button class="btn" id="sdkCmd" ${busy ? "disabled" : ""}>${busy === "steamcmd" ? "Güncelleniyor…" : "Şimdi güncelle"}</button>`)}
+    <div class="err" id="sdkErr" style="padding:0 18px 12px;margin:0"></div>`;
+}
+
+async function loadSdk() {
+  try { sdk = await call("sdkInfo"); } catch { sdk = { version: "", steamcmd: null, root: "" }; }
+  drawSdk();
+}
+
+function drawSdk(error) {
+  const el = $("sdkCard");
+  if (!el) return;
+  el.innerHTML = sdkCard();
+  if (error) $("sdkErr").textContent = error;
+  $("sdkPage").onclick = () => call("openExternal", { url: sdk.downloadPage });
+  if ($("sdkCmd")) $("sdkCmd").onclick = async () => {
+    sdkBusy = "steamcmd"; drawSdk();
+    try {
+      const r = await call("sdkUpdateSteamcmd");
+      sdk = r.info; sdkBusy = ""; drawSdk();
+      toast(r.changed ? "steamcmd güncellendi: " + r.build : "steamcmd zaten güncel (" + r.build + ").");
+    } catch (e) { sdkBusy = ""; drawSdk(e.message); }
+  };
+  if ($("sdkZip")) $("sdkZip").onclick = async () => {
+    if (!sdkArm) { sdkArm = true; drawSdk(); return; }
+    const pick = await call("pickFile", { title: "Steamworks SDK zip dosyasını seç", zip: true });
+    if (!pick.path) return;
+    sdkArm = false; sdkBusy = "zip"; drawSdk();
+    try {
+      const r = await call("sdkInstallZip", { path: pick.path });
+      sdk = r.info; sdkBusy = ""; drawSdk();
+      toast(`SDK v${r.version} kuruldu: ${r.copied} dosya güncellendi, ContentBuilder'daki ${r.kept} dosya korundu.`, 6000);
+    } catch (e) { sdkBusy = ""; drawSdk(e.message); }
+  };
 }
 
 function lookPane() {
@@ -651,6 +748,7 @@ function bindSettings() {
       if (r.path) importLegacy(r.path);
     };
     $("sData").onclick = () => call("openDataDir");
+    if (sdk) drawSdk(); else loadSdk();
   }
 
   if (tab === "look") {

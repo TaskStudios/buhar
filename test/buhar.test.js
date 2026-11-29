@@ -54,6 +54,9 @@ function setup() {
   fs.writeFileSync(path.join(content, "oyun.exe"), Buffer.alloc(2048));
   process.env.BUHAR_STEAMCMD = FAKE;
   process.env.FAKE_MODE = "ok";
+  process.env.FAKE_DELAY = "0";
+  process.env.BUHAR_CONSOLE_LOG = path.join(root, "console_log.txt");
+  fs.writeFileSync(process.env.BUHAR_CONSOLE_LOG, "[2026-01-01 00:00:00] eski calisma (100%)\n");
   const core = new Core({ dataDir: path.join(root, "data"), version: "test" });
   core.saveSettings({ username: "deneme_kullanici" });
   const { id } = core.saveProject({
@@ -161,4 +164,112 @@ test("eski Buhar verisi ice aktarilir", () => {
   assert.equal(core.store.settings.username, "deneme_kullanici"); // var olan korunur
   const again = core.importLegacy(old);
   assert.equal(again.projects + again.entries, 0);
+});
+
+test("ilerleme steamcmd gunlugunden canli okunur, kalan sure hesaplanir", async () => {
+  const { core, pid } = setup();
+  process.env.FAKE_DELAY = "1300"; // hiz olcumu asamada 3 sn sonra baslar
+  const done = finished(core);
+  const events = [];
+  core.on("job", (s) => events.push(s));
+  await core.upload({ projectId: pid, version: "2.0.0" });
+  const e = await done;
+  assert.equal(e.status, "success");
+  // Calisirken tarama ve yukleme asamalari, MB ve genel ilerleme goruldu.
+  const running = events.filter((s) => s.status === "running");
+  const scan = running.find((s) => s.phase === "scan" && s.mb != null);
+  const up = running.filter((s) => s.phase === "upload" && s.percent != null).pop();
+  assert.ok(scan, "tarama ilerlemesi canli gelmedi");
+  assert.ok(up, "yukleme ilerlemesi canli gelmedi");
+  assert.ok(up.overall > scan.overall && up.overall < 100);
+  assert.ok(up.eta != null && up.eta > 0, "yuklemede kalan sure yok");
+  // Gunlukteki eski satirlar ve noktalar alinmaz, satirlar iki kez eklenmez.
+  const lines = core.job.lines;
+  assert.ok(!lines.some((l) => l.includes("eski calisma")));
+  assert.ok(!lines.some((l) => /^[.\s]*$/.test(l)));
+  assert.equal(lines.filter((l) => l.startsWith("Scanning content")).length, 1);
+  assert.ok(!lines.some((l) => l.startsWith("[20")), "zaman damgasi silinmedi");
+  // Sureler kaydedilir ve sonraki yukleme tahmin icin kullanir.
+  assert.ok(e.timing.scanSec >= 2 && e.timing.uploadSec >= 2);
+  assert.equal(e.timing.uploadMB, 465);
+  assert.deepEqual(core.expectTiming(pid, false), { scanSec: e.timing.scanSec, uploadSec: e.timing.uploadSec, uploadMB: 465 });
+});
+
+test("gunluk yoksa boru ciktisina donulur", async () => {
+  const { core, pid } = setup();
+  process.env.BUHAR_CONSOLE_LOG = path.join(os.tmpdir(), "buhar-yok-" + Date.now(), "console_log.txt");
+  const done = finished(core);
+  await core.upload({ projectId: pid, version: "3.0.0" });
+  const e = await done;
+  assert.equal(e.status, "success");
+  assert.equal(e.buildId, "15234567");
+  assert.equal(core.job.source, "pipe");
+});
+
+// ---- Steamworks SDK --------------------------------------------------------
+const sdk = require("../src/main/sdk");
+const IS_WIN = process.platform === "win32";
+
+function fakeSdk(root, version) {
+  const builder = path.join(root, "tools", "ContentBuilder", "builder");
+  fs.mkdirSync(path.join(builder, "logs"), { recursive: true });
+  fs.mkdirSync(path.join(root, "public", "steam"), { recursive: true });
+  fs.writeFileSync(path.join(root, "Readme.txt"), `Welcome to the Steamworks SDK.\n\n----\nv${version} 23th July 2026\n----\n`);
+  fs.writeFileSync(path.join(root, "public", "steam", "steam_api.h"), "// " + version);
+  fs.copyFileSync(FAKE, path.join(builder, "steamcmd.js"));
+  return path.join(builder, "steamcmd.js");
+}
+
+test("sdk: surum ve steamcmd bilgisi okunur", () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "buhar-sdk-"));
+  const cmd = fakeSdk(root, "1.65");
+  fs.writeFileSync(path.join(path.dirname(cmd), "logs", "console_log.txt"),
+    "[2026-11-29 10:00:00] Client version: 111\n[2026-11-30 01:44:24] Client version: 222\n");
+  const i = sdk.info(cmd);
+  assert.equal(i.root, root);
+  assert.equal(i.version, "1.65");
+  assert.equal(i.date, "23th July 2026");
+  assert.deepEqual(i.steamcmd, { build: "222", seenAt: "2026-11-30 01:44:24" });
+  assert.equal(sdk.info(path.join(os.tmpdir(), "yok", "steamcmd.exe")).version, "");
+});
+
+test("sdk: steamcmd guncelleme calisir, yukleme surerken engellenir", async () => {
+  const r = await sdk.updateSteamcmd(FAKE);
+  assert.equal(r.ok, true);
+  assert.equal(r.build, "1773188060");
+  const { core, pid } = setup();
+  process.env.FAKE_DELAY = "300";
+  const done = finished(core);
+  await core.upload({ projectId: pid, version: "4.0.0" });
+  await assert.rejects(core.updateSteamcmd(), ApiError);
+  await done;
+  const u = await core.updateSteamcmd();
+  assert.equal(u.build, "1773188060");
+});
+
+test("sdk: zip'ten kurulum ContentBuilder dosyalarini korur", { skip: !IS_WIN }, async () => {
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), "buhar-sdkzip-"));
+  const root = path.join(base, "kurulu");
+  const cmd = fakeSdk(root, "1.65");
+  const cfg = path.join(path.dirname(cmd), "config", "config.vdf");
+  fs.mkdirSync(path.dirname(cfg));
+  fs.writeFileSync(cfg, "giris bilgisi");
+  // Yeni SDK: zip icinde "sdk/" klasoru
+  const fresh = path.join(base, "yeni", "sdk");
+  const freshCmd = fakeSdk(fresh, "1.66");
+  fs.writeFileSync(freshCmd, "eski bootstrap");
+  fs.writeFileSync(path.join(fresh, "tools", "ContentBuilder", "readme.txt"), "yeni dosya");
+  const zip = path.join(base, "steamworks_sdk_166.zip");
+  const ps = require("child_process").spawnSync("powershell.exe", ["-NoProfile", "-Command",
+    `Compress-Archive -Path '${path.join(base, "yeni", "sdk")}' -DestinationPath '${zip}'`]);
+  assert.equal(ps.status, 0, String(ps.stderr));
+  const r = await sdk.installZip(zip, root);
+  assert.equal(r.version, "1.66");
+  assert.equal(sdk.readSdkVersion(root).version, "1.66");
+  assert.equal(fs.readFileSync(path.join(root, "public", "steam", "steam_api.h"), "utf8"), "// 1.66");
+  assert.notEqual(fs.readFileSync(cmd, "utf8"), "eski bootstrap");       // var olan steamcmd korunur
+  assert.equal(fs.readFileSync(cfg, "utf8"), "giris bilgisi");           // giris bilgisi korunur
+  assert.equal(fs.readFileSync(path.join(root, "tools", "ContentBuilder", "readme.txt"), "utf8"), "yeni dosya"); // eksik olan eklenir
+  assert.ok(r.kept >= 1 && r.copied >= 2);
+  await assert.rejects(sdk.installZip(path.join(base, "yok.zip"), root));
 });

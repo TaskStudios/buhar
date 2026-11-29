@@ -187,8 +187,10 @@ function onJob(snap) {
   if (!win || win.isDestroyed()) return;
   if (snap.status === "running") {
     // Windows'ta 1'den buyuk deger "belirsiz" ilerleme cubugu gosterir.
-    win.setProgressBar(snap.percent != null && snap.stage >= 3 ? snap.percent / 100 : 2);
-    tray && tray.setToolTip(`Buhar — yükleniyor${snap.percent != null ? " %" + Math.round(snap.percent) : "…"}`);
+    const known = snap.overall != null && snap.stage >= 1;
+    win.setProgressBar(known ? Math.max(0.02, snap.overall / 100) : 2);
+    const eta = snap.eta != null ? ` · ~${Math.max(1, Math.round(snap.eta / 60))} dk kaldı` : "";
+    tray && tray.setToolTip(`Buhar — yükleniyor${known ? " %" + snap.overall : "…"}${eta}`);
   }
 }
 
@@ -261,10 +263,13 @@ const METHODS = {
   pickFile: async (b) => {
     const r = await dialog.showOpenDialog(win, {
       title: b.title || "Dosya seç", defaultPath: b.start || undefined, properties: ["openFile"],
-      filters: b.exe ? [{ name: "steamcmd", extensions: ["exe", "sh"] }] : [],
+      filters: b.exe ? [{ name: "steamcmd", extensions: ["exe", "sh"] }] : b.zip ? [{ name: "Zip", extensions: ["zip"] }] : [],
     });
     return { path: r.canceled ? "" : r.filePaths[0] };
   },
+  sdkInfo: () => core.sdkInfo(),
+  sdkUpdateSteamcmd: () => core.updateSteamcmd(),
+  sdkInstallZip: (b) => core.installSdkZip(b.path),
   updateStatus: () => updater.status,
   updateCheck: () => updater.check(),
   updateDownload: () => updater.download(),

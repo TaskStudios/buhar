@@ -33,6 +33,9 @@ const STAGES = [
 ];
 const SUMMARY = /Summary:\s*(\d+) files added \(([^)]*)\),\s*(\d+) files changed \(([^)]*)\),\s*(\d+) files removed/i;
 const PERCENT = /(\d{1,3}(?:\.\d+)?)\s*%/;
+const PROGRESS = /([\d.]+)\s*MB\s*\((\d{1,3})%\)/;
+const LOG_STAMP = /^\[\d{4}-\d\d-\d\d \d\d:\d\d:\d\d\]\s?/;
+const PIPE_GRACE = 15000; // bu surede steamcmd gunlugu buyumezse boru ciktisina don
 
 const isFile = (p) => { try { return fs.statSync(p).isFile(); } catch { return false; } };
 const isDir = (p) => { try { return fs.statSync(p).isDirectory(); } catch { return false; } };
@@ -129,9 +132,21 @@ function openLoginConsole(steamcmd, username) {
 
 // Tek bir steamcmd calistirmasi. "update" (anlik durum) ve "done" olaylari yayar.
 class Job extends EventEmitter {
-  constructor({ entryId, args, cwd, logPath, preview = false, watchDir = null }) {
+  // consoleLog: steamcmd'nin kendi logs/console_log.txt dosyasi. Windows'ta steamcmd
+  // boruya yazdigini tamponlar (yuzdeler gec ve topluca gelir), gunluge ise satir
+  // satir aninda yazar. Bu yuzden canli ilerleme oradan okunur.
+  // expect: ayni oyunun onceki yuklemesinden { scanSec, uploadSec } (kalan sure tahmini icin).
+  constructor({ entryId, args, cwd, logPath, preview = false, watchDir = null, consoleLog = null, expect = null }) {
     super();
-    Object.assign(this, { entryId, args, cwd, logPath, preview, watchDir });
+    Object.assign(this, { entryId, args, cwd, logPath, preview, watchDir, consoleLog, expect });
+    this.source = consoleLog ? "pending" : "pipe"; // pending | console | pipe
+    this._pipeLines = [];
+    this._clOffset = 0;
+    this._clPending = "";
+    this.phase = "";          // "" | scan | upload
+    this.phaseAt = 0;
+    this.mb = null;
+    this.timing = {};         // scanStart, scanEnd, uploadStart, uploadEnd, uploadMB
     this.lines = [];
     this.status = "running";
     this.buildId = "";
@@ -150,6 +165,10 @@ class Job extends EventEmitter {
 
   start() {
     let pending = "";
+    if (this.consoleLog) {
+      try { this._clOffset = fs.statSync(this.consoleLog).size; } catch { this._clOffset = 0; }
+      this._clTimer = setInterval(() => this._readConsoleLog(), 700);
+    }
     try {
       let [cmd, ...rest] = this.args;
       // Testlerdeki sahte steamcmd bir Node betigidir.
@@ -165,20 +184,67 @@ class Job extends EventEmitter {
       pending += chunk.toString("utf8");
       const parts = pending.split(/[\r\n]+/);
       pending = parts.pop();
-      parts.forEach((p) => this._add(p));
+      parts.forEach((p) => this._pipe(p));
       this._changed();
     };
     this.proc.stdout.on("data", onData);
     this.proc.stderr.on("data", onData);
     this.proc.on("error", (err) => { this._add("steamcmd başlatılamadı: " + err.message); });
     this.proc.on("close", (code) => {
-      this._add(pending);
+      this._pipe(pending);
+      this._readConsoleLog();
+      if (this.source === "pending") this._usePipe();
       this.exitCode = code == null ? -1 : code;
       this._finish();
     });
     if (this.watchDir) {
       this._watch = setInterval(() => { this._readDepotLogs(); this._changed(); }, 1500);
     }
+  }
+
+  // Boru satiri: gunluk okunuyorsa ayni satirlar oradan zaten gelir.
+  _pipe(line) {
+    if (this.source === "pipe") return this._add(line);
+    if (this.source === "pending") {
+      this._pipeLines.push(line);
+      if (Date.now() - this.started > PIPE_GRACE) this._usePipe();
+    }
+  }
+
+  _usePipe() {
+    this.source = "pipe";
+    clearInterval(this._clTimer);
+    const lines = this._pipeLines;
+    this._pipeLines = [];
+    lines.forEach((l) => this._add(l));
+  }
+
+  // steamcmd gunlugunun yeni kismini okur. Satirlar "[tarih saat] metin" bicimindedir.
+  _readConsoleLog() {
+    if (this.source === "pipe" || !this.consoleLog) return;
+    let fd;
+    try {
+      const size = fs.statSync(this.consoleLog).size;
+      if (size < this._clOffset) this._clOffset = 0; // dosya yenilendi
+      if (size === this._clOffset) return;
+      const buf = Buffer.alloc(Math.min(size - this._clOffset, 4 * 1024 * 1024));
+      fd = fs.openSync(this.consoleLog, "r");
+      const n = fs.readSync(fd, buf, 0, buf.length, this._clOffset);
+      this._clOffset += n;
+      this._clPending += buf.toString("utf8", 0, n);
+    } catch { return; }
+    finally { if (fd !== undefined) try { fs.closeSync(fd); } catch { /* */ } }
+    const parts = this._clPending.split(/\r?\n/);
+    this._clPending = parts.pop();
+    let got = false;
+    for (let line of parts) {
+      line = line.replace(LOG_STAMP, "");
+      if (/^[.\s]*$/.test(line)) continue; // ilerleme noktalari
+      if (this.source === "pending") { this.source = "console"; this._pipeLines = []; }
+      this._add(line);
+      got = true;
+    }
+    if (got) this._changed();
   }
 
   // Olaylari seyreltir: saniyede birkac kez arayuze gonderilir.
@@ -233,9 +299,20 @@ class Job extends EventEmitter {
     for (const [n, needles] of STAGES) {
       if (n > this.stage && needles.some((x) => low.includes(x))) { this.stage = n; this.percent = null; }
     }
+    const now = Date.now();
+    if (low.startsWith("scanning content")) this._phase("scan", now);
+    else if (low.startsWith("uploading content")) this._phase("upload", now);
+    else if (low.includes("successfully finished") && this.phase) this._phase("", now);
     if (this.stage >= 2) { // daha once gelen yuzdeler steamcmd'nin kendi guncellemesidir
-      const m = PERCENT.exec(line);
-      if (m && +m[1] <= 100) this.percent = +m[1];
+      const pr = PROGRESS.exec(line);
+      const m = pr ? [null, pr[2]] : PERCENT.exec(line);
+      if (m && +m[1] <= 100) {
+        this.percent = +m[1];
+        if (pr) {
+          this.mb = +pr[1];
+          if (this.phase === "upload" && this.percent > 0) this.timing.uploadMB = Math.round(this.mb * 100 / this.percent);
+        }
+      }
     }
     if (!this.hint) {
       for (const [needle, text, login] of HINTS) {
@@ -244,8 +321,56 @@ class Job extends EventEmitter {
     }
   }
 
+  _phase(name, now) {
+    const t = this.timing;
+    if (this.phase === "scan") t.scanEnd = now;
+    if (this.phase === "upload") t.uploadEnd = now;
+    if (name === "scan") t.scanStart = now;
+    if (name === "upload") { t.uploadStart = now; if (!t.scanEnd && t.scanStart) t.scanEnd = now; }
+    this.phase = name;
+    this.phaseAt = now;
+    this.percent = null;
+    this.mb = null;
+  }
+
+  // Sure ozeti (saniye); gecmise yazilir, bir sonraki yuklemenin tahmini icin kullanilir.
+  timingSummary() {
+    const t = this.timing, sec = (a, b) => (a && b ? Math.round((b - a) / 1000) : null);
+    return { scanSec: sec(t.scanStart, t.scanEnd), uploadSec: sec(t.uploadStart, t.uploadEnd), uploadMB: t.uploadMB || null };
+  }
+
+  // Kalan sure ve genel ilerleme. Mevcut asamanin hizindan, henuz baslamamis
+  // asamalar icin ayni oyunun onceki yuklemesinin surelerinden tahmin edilir.
+  _estimate(now) {
+    if (this.status !== "running") return { eta: null, etaScan: null, etaUpload: null, overall: this.status === "success" ? 100 : null, rate: null };
+    const exp = this.expect || {};
+    const inPhase = (now - this.phaseAt) / 1000;
+    const pct = this.percent;
+    const live = (pct != null && pct >= 2 && inPhase >= 3) ? inPhase * (100 - pct) / pct : null;
+    const rate = (this.mb != null && inPhase >= 3) ? this.mb / inPhase : null;
+    const scanning = this.phase === "scan", uploading = this.phase === "upload";
+    const scanDone = !!this.timing.scanEnd || uploading || this.stage >= 3;
+    const upDone = this.preview || this.stage >= 4;
+    const etaScan = scanDone ? 0 : scanning ? live : (exp.scanSec ?? null);
+    const etaUpload = upDone ? 0 : uploading ? live : (exp.uploadSec ?? null);
+    const eta = etaScan != null && etaUpload != null ? Math.max(1, Math.round(etaScan + etaUpload)) : null;
+    // Genel cubuk: hazirlik %3, tarama ve yukleme onceki surelerine gore paylasir.
+    const ws = exp.scanSec || 45, wu = this.preview ? 0 : (exp.uploadSec || 50), wp = 3;
+    const f = pct != null ? pct / 100 : 0;
+    let done = 0;
+    if (this.stage >= 4) done = wp + ws + wu;
+    else if (uploading || this.stage >= 3) done = wp + ws + wu * (uploading ? f : 0);
+    else if (scanning) done = wp + ws * f;
+    else if (this.stage >= 1) done = wp / 2;
+    const overall = Math.min(99, Math.round(done * 100 / (wp + ws + wu)));
+    const r = (x) => (x == null ? null : Math.round(x));
+    return { eta, etaScan: r(etaScan), etaUpload: r(etaUpload), overall, rate: rate == null ? null : Math.round(rate * 10) / 10 };
+  }
+
   _finish() {
     if (this.finished) return;
+    clearInterval(this._clTimer);
+    if (this.phase) this._phase("", Date.now());
     clearInterval(this._watch);
     clearTimeout(this._emitTimer);
     if (this.watchDir) this._readDepotLogs();
@@ -298,6 +423,11 @@ class Job extends EventEmitter {
       stage: this.stage,
       summary: this.summary,
       percent: this.percent,
+      phase: this.phase,
+      mb: this.mb,
+      uploadMB: this.timing.uploadMB || null,
+      expect: this.expect,
+      ...this._estimate(Date.now()),
       preview: this.preview,
       hint: this.status === "failed" ? this.hint : "",
       needsLogin: this.needsLogin && this.status === "failed",

@@ -9,6 +9,7 @@ const { EventEmitter } = require("events");
 const runner = require("./runner");
 const vdf = require("./vdf");
 const versioning = require("./versioning");
+const sdk = require("./sdk");
 const { Store, newId, DEFAULT_SETTINGS } = require("./store");
 
 const THEMES = ["system", "buhar", "mor", "orman", "gece", "kum", "acik"];
@@ -45,6 +46,40 @@ class Core extends EventEmitter {
   }
 
   running() { return !!(this.job && this.job.status === "running"); }
+
+  // ---- Steamworks SDK ------------------------------------------------------
+  sdkInfo() { return { ...sdk.info(this.steamcmd()), busy: this.sdkBusy || "" }; }
+
+  async _sdkTask(kind, fn) {
+    if (this.running()) throw new ApiError("Yükleme sürerken yapılamaz.");
+    if (this.sdkBusy) throw new ApiError("Başka bir SDK işlemi sürüyor.");
+    this.sdkBusy = kind;
+    try { return await fn(); } finally { this.sdkBusy = ""; }
+  }
+
+  updateSteamcmd() {
+    const steamcmd = this.steamcmd();
+    if (!steamcmd) throw new ApiError("steamcmd bulunamadı. Ayarlar'dan yolunu göster.");
+    return this._sdkTask("steamcmd", async () => {
+      const before = sdk.steamcmdVersion(steamcmd);
+      const r = await sdk.updateSteamcmd(steamcmd);
+      if (!r.ok) throw new ApiError(r.error || "steamcmd güncellenemedi.");
+      const after = sdk.steamcmdVersion(steamcmd);
+      const build = (after && after.build) || r.build;
+      return { build, changed: !!(before && build && before.build !== build), info: this.sdkInfo() };
+    });
+  }
+
+  installSdkZip(zipPath) {
+    const root = sdk.sdkRoot(this.steamcmd());
+    if (!root) throw new ApiError("Kurulu Steamworks SDK bulunamadı. steamcmd SDK klasörünün içinde olmalı.");
+    return this._sdkTask("zip", async () => {
+      try {
+        const r = await sdk.installZip(str(zipPath), root);
+        return { ...r, info: this.sdkInfo() };
+      } catch (err) { throw new ApiError(err.message); }
+    });
+  }
 
   publicSettings() {
     const { updateToken, ...rest } = this.store.settings;
@@ -180,6 +215,7 @@ class Core extends EventEmitter {
   // ---- yukleme ------------------------------------------------------------
   async upload(body = {}) {
     if (this.running()) throw new ApiError("Zaten süren bir yükleme var.");
+    if (this.sdkBusy) throw new ApiError("steamcmd/SDK güncellemesi sürüyor, bitince yükle.");
     const project = this.store.project(str(body.projectId));
     if (!project) throw new ApiError("Oyun bulunamadı.");
     const username = this.store.settings.username;
@@ -229,6 +265,8 @@ class Core extends EventEmitter {
     const job = new runner.Job({
       entryId, args: [steamcmd, "+login", username, "+run_app_build", script, "+quit"],
       cwd: path.dirname(steamcmd), logPath: this.store.path("logs", entryId + ".log"), preview, watchDir: output,
+      consoleLog: process.env.BUHAR_CONSOLE_LOG || path.join(path.dirname(steamcmd), "logs", "console_log.txt"),
+      expect: this.expectTiming(project.id, preview),
     });
     this.job = job;
     job.on("update", (snap) => this.emit("job", snap));
@@ -237,12 +275,19 @@ class Core extends EventEmitter {
     return { entryId };
   }
 
+  // Ayni oyunun son basarili yuklemesinin asama sureleri (kalan sure tahmini icin).
+  expectTiming(projectId, preview) {
+    const e = this.store.history.find((o) => o.projectId === projectId && o.status === "success" && o.timing && o.timing.scanSec != null && (preview || o.timing.uploadSec != null));
+    return e ? { scanSec: e.timing.scanSec, uploadSec: e.timing.uploadSec, uploadMB: e.timing.uploadMB } : null;
+  }
+
   _finished(job) {
     const e = this.store.entry(job.entryId);
     if (!e) return;
     Object.assign(e, {
       status: job.status, buildId: job.buildId, duration: Math.round((job.finished - job.started) / 1000),
       hint: job.status === "failed" ? job.hint : "", summary: job.summary,
+      timing: job.timingSummary(),
     });
     this.store.saveHistory();
     if (job.status === "success" && !e.preview) {
