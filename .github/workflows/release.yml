@@ -49,6 +49,20 @@ jobs:
               -d "{\"message\":\"Ilk surum\",\"content\":\"$body\"}" > /dev/null
           fi
 
+      # electron-builder dosyalari paralel yukler; surum yoksa ikisi birden
+      # olusturmaya calisir ve biri 422 alir. Surumu once biz olusturuyoruz.
+      - name: Surumu olustur
+        shell: bash
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+        run: |
+          api=https://api.github.com/repos/TaskStudios/buhar-releases
+          v=${GITHUB_REF_NAME#v}
+          code=$(curl -s -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $GH_TOKEN" "$api/releases/tags/$GITHUB_REF_NAME")
+          if [ "$code" = "404" ]; then
+            curl -sf -X POST -H "Authorization: Bearer $GH_TOKEN" "$api/releases"               -d "{\"tag_name\":\"$GITHUB_REF_NAME\",\"name\":\"$v\",\"draft\":false}" > /dev/null
+          fi
+
       - run: npm run release
         env:
           GH_TOKEN: ${{ steps.app.outputs.token }}

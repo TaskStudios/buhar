@@ -1,7 +1,7 @@
 {
   "name": "buhar",
   "productName": "Buhar",
-  "version": "0.5.1",
+  "version": "0.5.2",
   "description": "SteamPipe için sade yükleme ve sürüm takip aracı",
   "main": "src/main/main.js",
   "author": "Buhar",
