@@ -4,6 +4,7 @@
 const fs = require("fs");
 const os = require("os");
 const path = require("path");
+const zlib = require("zlib");
 const { spawn } = require("child_process");
 
 const SDK_PAGE = "https://partner.steamgames.com/downloads/list";
@@ -133,16 +134,41 @@ function findSdkDir(dir) {
   return "";
 }
 
-function expand(zipPath, dest) {
-  return new Promise((resolve, reject) => {
-    const q = (s) => "'" + String(s).replace(/'/g, "''") + "'";
-    const ps = spawn("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command",
-      `Expand-Archive -LiteralPath ${q(zipPath)} -DestinationPath ${q(dest)} -Force`], { windowsHide: true });
-    let err = "";
-    ps.stderr.on("data", (c) => { err += c; });
-    ps.on("error", reject);
-    ps.on("close", (code) => (code === 0 ? resolve() : reject(new Error("Zip açılamadı. " + err.split("\n")[0]))));
-  });
+// Zip'i PowerShell'siz acar (Expand-Archive bazi makinelerde kisitli ya da farkli
+// davraniyor). Yalnizca "stored" ve "deflate" kayitlari; SDK zip'leri bu ikisini kullanir.
+async function expand(zipPath, dest) {
+  const buf = await fs.promises.readFile(zipPath);
+  // Merkezi dizin sonu kaydi: sondan geriye dogru imza ara.
+  let eocd = -1;
+  for (let i = buf.length - 22; i >= Math.max(0, buf.length - 65557); i--) {
+    if (buf.readUInt32LE(i) === 0x06054b50) { eocd = i; break; }
+  }
+  if (eocd < 0) throw new Error("Zip açılamadı: dosya bozuk ya da zip değil.");
+  const count = buf.readUInt16LE(eocd + 10);
+  let p = buf.readUInt32LE(eocd + 16);
+  if (count === 0xffff || p === 0xffffffff) throw new Error("Zip açılamadı: çok büyük (zip64) arşivler desteklenmiyor.");
+  const root = path.resolve(dest);
+  for (let n = 0; n < count; n++) {
+    if (buf.readUInt32LE(p) !== 0x02014b50) throw new Error("Zip açılamadı: merkezi dizin bozuk.");
+    const method = buf.readUInt16LE(p + 10);
+    const csize = buf.readUInt32LE(p + 20);
+    const nameLen = buf.readUInt16LE(p + 28), extraLen = buf.readUInt16LE(p + 30), commentLen = buf.readUInt16LE(p + 32);
+    const local = buf.readUInt32LE(p + 42);
+    const name = buf.toString("utf8", p + 46, p + 46 + nameLen).replace(/\\/g, "/");
+    p += 46 + nameLen + extraLen + commentLen;
+    const target = path.resolve(root, name);
+    if (target !== root && !target.startsWith(root + path.sep)) throw new Error("Zip açılamadı: güvenli olmayan dosya yolu: " + name);
+    if (name.endsWith("/")) { fs.mkdirSync(target, { recursive: true }); continue; }
+    if (buf.readUInt32LE(local) !== 0x04034b50) throw new Error("Zip açılamadı: kayıt bozuk: " + name);
+    const start = local + 30 + buf.readUInt16LE(local + 26) + buf.readUInt16LE(local + 28);
+    const raw = buf.subarray(start, start + csize);
+    let data;
+    if (method === 0) data = raw;
+    else if (method === 8) data = zlib.inflateRawSync(raw);
+    else throw new Error(`Zip açılamadı: desteklenmeyen sıkıştırma (${method}): ${name}`);
+    fs.mkdirSync(path.dirname(target), { recursive: true });
+    fs.writeFileSync(target, data);
+  }
 }
 
-module.exports = { info, sdkRoot, readSdkVersion, steamcmdVersion, updateSteamcmd, installZip, SDK_PAGE };
+module.exports = { expand, info, sdkRoot, readSdkVersion, steamcmdVersion, updateSteamcmd, installZip, SDK_PAGE };

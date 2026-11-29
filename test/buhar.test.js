@@ -208,7 +208,6 @@ test("gunluk yoksa boru ciktisina donulur", async () => {
 
 // ---- Steamworks SDK --------------------------------------------------------
 const sdk = require("../src/main/sdk");
-const IS_WIN = process.platform === "win32";
 
 function fakeSdk(root, version) {
   const builder = path.join(root, "tools", "ContentBuilder", "builder");
@@ -247,9 +246,43 @@ test("sdk: steamcmd guncelleme calisir, yukleme surerken engellenir", async () =
   assert.equal(u.build, "1773188060");
 });
 
-test("sdk: zip'ten kurulum ContentBuilder dosyalarini korur", { skip: !IS_WIN }, async () => {
-  // CI'da TEMP kisa adlidir (RUNNER~1); Compress-Archive o zaman zip icindeki yollari bozar.
-  const base = fs.realpathSync.native(fs.mkdtempSync(path.join(fs.realpathSync.native(os.tmpdir()), "buhar-sdkzip-")));
+// Testler icin kucuk zip yazici (deflate). dir'in icerigini prefix/ altina koyar.
+function writeZip(zipPath, dir, prefix) {
+  const zlib = require("zlib");
+  const locals = [], centrals = [];
+  let offset = 0;
+  const walk = (rel) => {
+    for (const ent of fs.readdirSync(path.join(dir, rel), { withFileTypes: true })) {
+      const r = rel ? rel + "/" + ent.name : ent.name;
+      if (ent.isDirectory()) { walk(r); continue; }
+      const data = fs.readFileSync(path.join(dir, r));
+      const comp = zlib.deflateRawSync(data);
+      const name = Buffer.from(prefix + "/" + r, "utf8");
+      const crc = zlib.crc32(data);
+      const lh = Buffer.alloc(30);
+      lh.writeUInt32LE(0x04034b50, 0); lh.writeUInt16LE(20, 4); lh.writeUInt16LE(8, 8);
+      lh.writeUInt32LE(crc, 14); lh.writeUInt32LE(comp.length, 18); lh.writeUInt32LE(data.length, 22);
+      lh.writeUInt16LE(name.length, 26);
+      const ch = Buffer.alloc(46);
+      ch.writeUInt32LE(0x02014b50, 0); ch.writeUInt16LE(20, 4); ch.writeUInt16LE(20, 6); ch.writeUInt16LE(8, 10);
+      ch.writeUInt32LE(crc, 16); ch.writeUInt32LE(comp.length, 20); ch.writeUInt32LE(data.length, 24);
+      ch.writeUInt16LE(name.length, 28); ch.writeUInt32LE(offset, 42);
+      locals.push(lh, name, comp);
+      centrals.push(ch, name);
+      offset += 30 + name.length + comp.length;
+    }
+  };
+  walk("");
+  const cd = Buffer.concat(centrals);
+  const end = Buffer.alloc(22);
+  end.writeUInt32LE(0x06054b50, 0);
+  end.writeUInt16LE(centrals.length / 2, 8); end.writeUInt16LE(centrals.length / 2, 10);
+  end.writeUInt32LE(cd.length, 12); end.writeUInt32LE(offset, 16);
+  fs.writeFileSync(zipPath, Buffer.concat([...locals, cd, end]));
+}
+
+test("sdk: zip'ten kurulum ContentBuilder dosyalarini korur", async () => {
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), "buhar-sdkzip-"));
   const root = path.join(base, "kurulu");
   const cmd = fakeSdk(root, "1.65");
   const cfg = path.join(path.dirname(cmd), "config", "config.vdf");
@@ -261,9 +294,7 @@ test("sdk: zip'ten kurulum ContentBuilder dosyalarini korur", { skip: !IS_WIN },
   fs.writeFileSync(freshCmd, "eski bootstrap");
   fs.writeFileSync(path.join(fresh, "tools", "ContentBuilder", "readme.txt"), "yeni dosya");
   const zip = path.join(base, "steamworks_sdk_166.zip");
-  const ps = require("child_process").spawnSync("powershell.exe", ["-NoProfile", "-Command",
-    `Compress-Archive -Path '${path.join(base, "yeni", "sdk")}' -DestinationPath '${zip}'`]);
-  assert.equal(ps.status, 0, String(ps.stderr));
+  writeZip(zip, fresh, "sdk");
   const r = await sdk.installZip(zip, root);
   assert.equal(r.version, "1.66");
   assert.equal(sdk.readSdkVersion(root).version, "1.66");
@@ -273,4 +304,12 @@ test("sdk: zip'ten kurulum ContentBuilder dosyalarini korur", { skip: !IS_WIN },
   assert.equal(fs.readFileSync(path.join(root, "tools", "ContentBuilder", "readme.txt"), "utf8"), "yeni dosya"); // eksik olan eklenir
   assert.ok(r.kept >= 1 && r.copied >= 2);
   await assert.rejects(sdk.installZip(path.join(base, "yok.zip"), root));
+  // Zip disina yazmaya calisan kayit reddedilir.
+  const evil = path.join(base, "kotu");
+  fs.mkdirSync(evil);
+  fs.writeFileSync(path.join(evil, "x.txt"), "x");
+  const evilZip = path.join(base, "kotu.zip");
+  writeZip(evilZip, evil, "..");
+  await assert.rejects(sdk.expand(evilZip, path.join(base, "acilan")), /güvenli olmayan/);
+  assert.ok(!fs.existsSync(path.join(base, "x.txt")));
 });
