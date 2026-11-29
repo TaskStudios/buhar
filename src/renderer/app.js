@@ -619,7 +619,7 @@ function updatePane() {
   return `<section class="card"><h2>Buhar v${esc(S.version)}</h2><div id="updBox">${updateStateView()}</div></section>
     <section class="card"><h2>Ayarlar</h2>
       ${setrow("Otomatik güncelle", "Açılışta ve 4 saatte bir denetler, yeni sürümü arka planda indirir.", toggle("autoUpdate", s.autoUpdate))}
-      ${setrow("GitHub token'ı (gizli depo için)", s.hasUpdateToken ? "Kayıtlı ✓ — Windows'un şifreleme kasasında saklanıyor." : "GitHub → Settings → Developer settings → Fine-grained token: yalnızca Buhar deposu, <i>Contents: Read-only</i>.",
+      ${U.privateRepo === false && !s.hasUpdateToken ? "" : setrow("GitHub token'ı (gizli depo için)", s.hasUpdateToken ? "Kayıtlı ✓ — Windows'un şifreleme kasasında saklanıyor." : "GitHub → Settings → Developer settings → Fine-grained token: yalnızca Buhar deposu, <i>Contents: Read-only</i>.",
         `<input type="password" id="uToken" placeholder="${s.hasUpdateToken ? "••••••••••••" : "github_pat_…"}" style="width:220px" autocomplete="off"><button class="btn" id="uTokenSave">Kaydet</button>${s.hasUpdateToken ? `<button class="btn ghost danger" id="uTokenDel">Sil</button>` : ""}`)}
       <div class="err" id="uErr" style="padding:0 18px 12px;margin:0"></div>
     </section>`;
@@ -676,7 +676,7 @@ function bindSettings() {
 
   if (tab === "update") {
     bindUpdateBox();
-    $("uTokenSave").onclick = async () => {
+    if ($("uTokenSave")) $("uTokenSave").onclick = async () => {
       const v = $("uToken").value.trim();
       if (!v) return;
       try { S = await call("saveSettings", { updateToken: v }); render(); toast("Token kaydedildi."); call("updateCheck"); }

@@ -36,7 +36,7 @@ class Updater {
   }
 
   _set(status) {
-    this.status = status;
+    this.status = { ...status, privateRepo: !!repo.private };
     this.opts.send(status);
   }
 
