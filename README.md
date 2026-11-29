@@ -11,8 +11,9 @@ Kod bu private depoda kalır. Kurulum dosyaları ve güncellemeler public
 `TaskStudios/buhar-releases` deposunun Releases bölümünde yayımlanır, kullanıcılar
 token girmeden güncelleme alır.
 
-Actions'ın oraya yazabilmesi için bu depoda `RELEASES_TOKEN` adlı bir secret
-gerekir: TaskStudios sahipli, yalnızca `buhar-releases`, *Contents: Read and write*.
+Yayını TaskStudios'un GitHub App'i yapar (kişisel hesap görünmez). Bu depoda iki
+secret gerekir: `RELEASES_APP_ID` ve `RELEASES_APP_KEY` (App'in .pem özel anahtarı).
+App yalnızca `buhar-releases` deposuna kurulu, izni *Contents: Read and write*.
 
 ## Yeni sürüm çıkarmak
 
