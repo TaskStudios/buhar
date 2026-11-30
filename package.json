@@ -3,7 +3,7 @@
   "productName": "Buhar",
   "version": "0.7.0",
   "description": "SteamPipe uploader and Steam build/version tracker (Vice Terminal module)",
-  "author": "Buhar",
+  "author": "TaskStudios",
   "license": "UNLICENSED",
   "private": true,
   "scripts": {
