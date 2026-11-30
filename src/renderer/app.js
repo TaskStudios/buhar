@@ -35,6 +35,7 @@ const $ = (id) => document.getElementById(id);
 const $$ = (q, root = document) => Array.from(root.querySelectorAll(q));
 const esc = (s) => String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
+const nFiles = (n, more = "") => `${fmtCount(n)}${more} file${n === 1 && !more ? "" : "s"}`;
 const nEntries = (n) => `${n} history ${n === 1 ? "entry" : "entries"}`;
 
 function toast(text, ms) {
@@ -300,7 +301,7 @@ function scanLine(p) {
   const files = sc.depots.reduce((a, d) => a + d.files, 0);
   const bytes = sc.depots.reduce((a, d) => a + d.bytes, 0);
   const more = sc.depots.some((d) => d.partial) ? "+" : "";
-  return `<span>${fmtCount(files)}${more} files · ${fmtBytes(bytes)}${more}</span>` + (sc.commit ? `<span>git <code>${esc(sc.commit)}</code></span>` : "");
+  return `<span>${nFiles(files, more)} · ${fmtBytes(bytes)}${more}</span>` + (sc.commit ? `<span>git <code>${esc(sc.commit)}</code></span>` : "");
 }
 
 function projectView(p) {
@@ -393,7 +394,7 @@ function historyView(p) {
       <td>${statusBadge(e)}${sub ? `<div class="sub">${sub}</div>` : ""}${diff}${fail}</td>
       <td>${branch}</td>
       <td class="num">${e.buildId ? esc(e.buildId) : `<span class="sub">—</span>`}</td>
-      <td class="num">${fmtBytes(e.bytes)}<div class="sub">${fmtCount(e.files)} files</div></td>
+      <td class="num">${fmtBytes(e.bytes)}<div class="sub">${nFiles(e.files)}</div></td>
       <td class="num">${fmtDate(e.startedAt)}<div class="sub">${e.status === "running" ? "" : fmtDuration(e.duration)}</div></td>
       <td class="tools">${e.status === "running" ? "" : `<button class="btn small ghost" data-log="${esc(e.id)}">Log</button> <button class="btn small ghost danger" data-del="${esc(e.id)}">Delete</button>`}</td>
     </tr>`;
