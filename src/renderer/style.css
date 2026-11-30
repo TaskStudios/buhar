@@ -250,3 +250,8 @@ kbd { font-family: var(--mono); font-size: 12px; background: var(--bg); border: 
 .eta b { font-size: 1.35em; }
 .eta span { color: var(--text); }
 .eta-detail { text-align: right; margin: 4px 0 18px; font-variant-numeric: tabular-nums; }
+
+/* Vice modulu olarak bir sekmede calisirken: pencere dugmeleri Vice'a ait, baslik cubugu
+   surukleme bolgesi olmamali (yoksa Vice penceresini tasir). Vice <html>'e data-vice koyar. */
+html[data-vice] .winctl, html.in-vice .winctl { display: none; }
+html[data-vice] .titlebar, html.in-vice .titlebar { -webkit-app-region: no-drag; padding-right: 12px; }

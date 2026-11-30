@@ -21,3 +21,15 @@ App yalnızca `buhar-releases` deposuna kurulu, izni *Contents: Read and write*.
 npm version patch      # veya minor / major
 git push --follow-tags
 ```
+
+## Vice modülü olarak
+
+Buhar, [Vice Terminal](https://github.com/OxygenButBeta/vice) içinde bir sekme olarak da çalışır.
+Vice → Modules → **Add from Git URL** → `https://github.com/TaskStudios/buhar`
+
+- `vice-module.json` modül tanımıdır; Vice `src/main/main.js`'i ayrı bir süreçte, arayüzü
+  (`src/renderer`) bir sekmede çalıştırır. Kod değişmeden çalışır: pencere/tepsi/kısayol
+  çağrıları Vice içinde etkisizdir, bildirimler ve dosya seçme pencereleri Vice üzerinden açılır.
+- Sürüm yükseltirken `vice-module.json` içindeki `version`'ı da `package.json` ile aynı yap.
+- Vice içindeki Buhar kendi verisini ayrı tutar; bağımsız Buhar'daki projeler otomatik gelmez.
+

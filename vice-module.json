@@ -1,0 +1,16 @@
+{
+  "id": "buhar",
+  "name": "Buhar",
+  "version": "0.6.2",
+  "description": "SteamPipe için sade yükleme ve sürüm takip aracı",
+  "author": "TaskStudios",
+  "icon": "docs/icon.png",
+  "repository": "https://github.com/TaskStudios/buhar",
+  "backend": "src/main/main.js",
+  "ui": {
+    "entry": "src/renderer/index.html",
+    "preload": "src/preload.js",
+    "title": "Buhar"
+  },
+  "permissions": ["notifications", "shell", "filesystem"]
+}
