@@ -1,6 +1,6 @@
 "use strict";
 // Uygulama mantigi: dogrulamalar, oyunlar, yukleme, gecmis.
-// Electron'a bagli degildir; testler dogrudan bu sinifi kullanir.
+// Electron'a ve Vice'a bagli degildir; testler dogrudan bu sinifi kullanir.
 
 const fs = require("fs");
 const path = require("path");
@@ -10,7 +10,7 @@ const runner = require("./runner");
 const vdf = require("./vdf");
 const versioning = require("./versioning");
 const sdk = require("./sdk");
-const { Store, newId, DEFAULT_SETTINGS } = require("./store");
+const { Store, newId, DEFAULT_SETTINGS, OBSOLETE_SETTINGS } = require("./store");
 
 const THEMES = ["system", "buhar", "mor", "orman", "gece", "kum", "acik"];
 const DENSITIES = ["compact", "normal", "comfy"];
@@ -29,13 +29,12 @@ const unquote = (v) => str(v).replace(/^"+|"+$/g, "");
 const clamp = (n, lo, hi, def) => (Number.isFinite(+n) ? Math.min(hi, Math.max(lo, Math.round(+n))) : def);
 
 class Core extends EventEmitter {
-  // opts: { dataDir, version, hintDirs, secrets: {encrypt, decrypt} }
+  // opts: { dataDir, version, hintDirs }
   constructor(opts) {
     super();
     this.store = new Store(opts.dataDir);
     this.version = opts.version || "0.0.0";
     this.hintDirs = opts.hintDirs || [];
-    this.secrets = opts.secrets || { encrypt: (s) => s, decrypt: (s) => s };
     this.job = null;
   }
 
@@ -82,14 +81,7 @@ class Core extends EventEmitter {
   }
 
   publicSettings() {
-    const { updateToken, ...rest } = this.store.settings;
-    return { ...rest, hasUpdateToken: !!updateToken };
-  }
-
-  updateToken() {
-    const t = this.store.settings.updateToken;
-    if (!t) return "";
-    try { return this.secrets.decrypt(t); } catch { return ""; }
+    return { ...this.store.settings };
   }
 
   state() {
@@ -130,18 +122,8 @@ class Core extends EventEmitter {
     if ("radius" in body) s.radius = clamp(body.radius, 0, 18, 10);
     if ("density" in body) s.density = DENSITIES.includes(body.density) ? body.density : "normal";
     if ("font" in body) s.font = FONTS.includes(body.font) ? body.font : "system";
-    for (const k of ["closeToTray", "startWithWindows", "startMinimized", "notifications", "soundOnDone", "autoUpdate"]) {
+    for (const k of ["notifications", "soundOnDone"]) {
       if (k in body) s[k] = !!body[k];
-    }
-    if ("globalShortcut" in body) {
-      const g = str(body.globalShortcut);
-      if (g.length > 40 || (g && !/^[A-Za-z0-9+ ]+$/.test(g))) throw new ApiError("Kısayol geçersiz (örnek: Ctrl+Alt+B).");
-      s.globalShortcut = g;
-    }
-    if ("updateToken" in body) {
-      const t = str(body.updateToken);
-      if (t && !/^[A-Za-z0-9_]{20,255}$/.test(t)) throw new ApiError("GitHub token'ı geçersiz görünüyor.");
-      s.updateToken = t ? this.secrets.encrypt(t) : "";
     }
     this.store.config.settings = s;
     this.store.saveConfig();
@@ -306,13 +288,15 @@ class Core extends EventEmitter {
     return { ok: true };
   }
 
-  login() {
+  // Steam girisi icin calistirilacak komut. Vice bunu bir terminal sekmesinde acar;
+  // sifreyi ve Steam Guard kodunu kullanici orada steamcmd'ye kendisi yazar.
+  loginCommand() {
     const username = this.store.settings.username;
     if (!username) throw new ApiError("Önce Ayarlar'dan Steam kullanıcı adını gir.");
     const steamcmd = this.steamcmd();
     if (!steamcmd) throw new ApiError("steamcmd bulunamadı. Ayarlar'dan yolunu göster.");
-    if (this.running()) throw new ApiError("Yükleme sürerken giriş penceresi açılamaz.");
-    return runner.openLoginConsole(steamcmd, username);
+    if (this.running()) throw new ApiError("Yükleme sürerken Steam girişi açılamaz.");
+    return { command: steamcmd, args: ["+login", username, "+quit"], cwd: path.dirname(steamcmd) };
   }
 
   // ---- yardimcilar --------------------------------------------------------
@@ -385,12 +369,85 @@ class Core extends EventEmitter {
     return { projects, entries, state: this.state() };
   }
 
+  // ---- bagimsiz Buhar'dan gecis -------------------------------------------
+  // Bagimsiz (Electron) Buhar verisini %APPDATA%\Buhar'da tutuyordu. Testler icin
+  // BUHAR_STANDALONE_DIR ile baska bir klasor gosterilebilir.
+  static standaloneDir() {
+    if (process.env.BUHAR_STANDALONE_DIR) return path.resolve(process.env.BUHAR_STANDALONE_DIR);
+    const appData = process.env.APPDATA || path.join(os.homedir(), "AppData", "Roaming");
+    return path.join(appData, "Buhar");
+  }
+
+  // Ice aktarilabilecek bagimsiz Buhar verisi var mi? Yalnizca burada henuz oyun yokken teklif edilir.
+  standaloneData(dir = Core.standaloneDir()) {
+    const none = { found: false, projects: 0, history: 0, dir };
+    if (this.store.config.projects.length || path.resolve(dir) === this.store.dir) return none;
+    const cfg = readJson(path.join(dir, "config.json"));
+    if (!cfg || !Array.isArray(cfg.projects)) return none;
+    const hist = readJson(path.join(dir, "history.json"));
+    const projects = cfg.projects.filter((p) => p && p.id).length;
+    const history = Array.isArray(hist) ? hist.filter((e) => e && e.id).length : 0;
+    return { found: projects > 0 || history > 0, projects, history, dir };
+  }
+
+  // Bagimsiz Buhar'in config.json ve history.json'unu (ve gunluklerini) bu veri klasorune alir.
+  // Hala var olan ayarlar alinir (burada degistirilmis olanlar korunur); var olan oyun ve
+  // kayitlarin uzerine yazilmaz.
+  importStandalone(dir = Core.standaloneDir()) {
+    if (this.running()) throw new ApiError("Yükleme sürerken içe aktarılamaz.");
+    if (path.resolve(dir) === this.store.dir) throw new ApiError("Bu zaten Buhar'ın kendi veri klasörü.");
+    const cfg = readJson(path.join(dir, "config.json"));
+    if (!cfg || !Array.isArray(cfg.projects)) throw new ApiError("Eski Buhar verisi bulunamadı: " + dir);
+    const hist = readJson(path.join(dir, "history.json"));
+
+    const cur = this.store.config;
+    const s = { ...cur.settings };
+    const old = cfg.settings || {};
+    const untouched = (k) => s[k] == null || s[k] === "" || s[k] === DEFAULT_SETTINGS[k];
+    for (const k of Object.keys(old)) {
+      if (OBSOLETE_SETTINGS.includes(k) || (!(k in DEFAULT_SETTINGS) && k !== "sdkHint")) continue;
+      if (old[k] == null || old[k] === "") continue;
+      if (untouched(k)) s[k] = old[k];
+    }
+
+    let projects = 0, entries = 0;
+    const list = [...cur.projects];
+    for (const p of cfg.projects) {
+      if (!p || !p.id || list.some((x) => x.id === p.id)) continue;
+      list.push(p);
+      projects++;
+    }
+    const history = [...this.store.history];
+    const known = new Set(history.map((e) => e.id));
+    for (const e of Array.isArray(hist) ? hist : []) {
+      if (!e || !e.id || known.has(e.id)) continue;
+      if (e.status === "running") e.status = "interrupted";
+      history.push(e);
+      entries++;
+      if (/^[0-9a-f]{1,32}$/.test(String(e.id))) try { fs.copyFileSync(path.join(dir, "logs", e.id + ".log"), this.store.path("logs", e.id + ".log"), fs.constants.COPYFILE_EXCL); } catch { /* yoksa gec */ }
+    }
+    history.sort((a, b) => (b.startedAt || 0) - (a.startedAt || 0));
+
+    this.store.config = { ...cur, settings: s, projects: list };
+    this.store.history = history;
+    this.store.saveConfig();
+    this.store.saveHistory();
+    // Depoyu yeniden oku: eskimis ayarlar atilir, eksikler varsayilanla dolar.
+    this.store = new Store(this.store.dir);
+    this.emit("settings", this.publicSettings());
+    return { projects, entries, state: this.state() };
+  }
+
   // Eski Buhar'in data klasoru olabilecek yerler (ilk acilista teklif icin).
   static legacyCandidates(extra = []) {
     const home = os.homedir();
     const dirs = [...extra, path.join(home, "Desktop", "sdk", "buhar", "data"), path.join(home, "Desktop", "buhar", "data")];
     return [...new Set(dirs)].filter((d) => runner.isFile(path.join(d, "config.json")));
   }
+}
+
+function readJson(file) {
+  try { return JSON.parse(fs.readFileSync(file, "utf8")); } catch { return null; }
 }
 
 module.exports = { Core, ApiError, THEMES };

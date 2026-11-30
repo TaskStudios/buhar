@@ -21,8 +21,7 @@
 
 * { box-sizing: border-box; }
 html, body { height: 100%; }
-body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.5 var(--font); overflow: hidden; display: flex; flex-direction: column; border: 1px solid var(--line); }
-body.maximized { border: 0; }
+body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.5 var(--font); overflow: hidden; display: flex; flex-direction: column; }
 h1, h2, h3, p { margin: 0; }
 button, input, select, textarea { font: inherit; color: inherit; }
 ::selection { background: color-mix(in srgb, var(--accent) 35%, transparent); }
@@ -31,24 +30,13 @@ button, input, select, textarea { font: inherit; color: inherit; }
 ::-webkit-scrollbar-thumb:hover { background-color: var(--muted); }
 ::-webkit-scrollbar-track { background: transparent; }
 
-/* ---- baslik cubugu (cercevesiz pencere) ---- */
-.titlebar { display: flex; align-items: center; height: 44px; flex: none; padding-left: 16px; border-bottom: 1px solid var(--line); background: var(--panel); -webkit-app-region: drag; user-select: none; }
-.titlebar button, .titlebar .pill { -webkit-app-region: no-drag; }
+/* ---- ust cubuk (pencereyi Vice cizer; burada yalnizca marka ve Steam durumu) ---- */
+.titlebar { display: flex; align-items: center; height: 44px; flex: none; padding: 0 12px 0 16px; border-bottom: 1px solid var(--line); background: var(--panel); user-select: none; }
 .brand { display: flex; align-items: center; gap: 10px; font-weight: 650; font-size: 15px; letter-spacing: .01em; }
 .brand small { color: var(--muted); font-weight: 400; font-size: 12px; }
 .mark { width: 15px; height: 15px; border-radius: 50%; border: 3px solid var(--accent); border-right-color: transparent; transform: rotate(-45deg); }
-.drag { flex: 1; align-self: stretch; }
+.titlebar .grow { flex: 1; }
 .tb-right { display: flex; align-items: center; gap: 8px; }
-.winctl { display: flex; align-self: stretch; margin-left: 10px; }
-.winctl button { width: 46px; background: none; border: 0; cursor: pointer; display: flex; align-items: center; justify-content: center; color: var(--muted); }
-.winctl button:hover { background: var(--panel-2); color: var(--text); }
-.winctl button.close:hover { background: #e5484d; color: #fff; }
-.winctl svg { width: 12px; height: 12px; fill: none; stroke: currentColor; stroke-width: 1.2; }
-
-.banner { display: flex; align-items: center; gap: 12px; padding: 8px 16px; background: color-mix(in srgb, var(--accent) 14%, var(--panel)); border-bottom: 1px solid color-mix(in srgb, var(--accent) 40%, var(--line)); font-size: 13px; }
-.banner b { color: var(--accent); }
-.banner .grow { flex: 1; }
-.banner[hidden] { display: none; }
 
 /* ---- yerlesim ---- */
 .layout { display: grid; grid-template-columns: 236px 1fr; flex: 1; min-height: 0; }
@@ -70,8 +58,6 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .navbtn { display: flex; align-items: center; gap: 10px; width: 100%; background: none; border: 0; border-radius: calc(var(--r) * .8); padding: 8px 10px; cursor: pointer; color: var(--muted); text-align: left; }
 .navbtn:hover, .navbtn.active { background: var(--panel-2); color: var(--text); }
 .navbtn svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
-.dot { width: 8px; height: 8px; border-radius: 50%; background: var(--accent); margin-left: auto; }
-.dot[hidden] { display: none; }
 
 main { overflow: auto; padding: calc(26px * var(--d)) 32px 60px; }
 .wrap { max-width: 1000px; margin: 0 auto; display: flex; flex-direction: column; gap: calc(20px * var(--d)); }
@@ -134,6 +120,9 @@ input[type=checkbox] { accent-color: var(--accent); }
 .note.bad { color: var(--bad); border-color: color-mix(in srgb, var(--bad) 40%, transparent); }
 .note.warn { color: var(--warn); border-color: color-mix(in srgb, var(--warn) 40%, transparent); }
 .note.info { color: var(--text); border-color: var(--line); background: var(--panel-2); }
+.note.migrate { display: flex; flex-direction: column; gap: 4px; margin-bottom: 18px; padding: 14px 16px; border-color: color-mix(in srgb, var(--accent) 45%, var(--line)); box-shadow: inset 3px 0 0 var(--accent); }
+.note.migrate b { font-size: 14px; }
+.note.migrate span { color: var(--muted); }
 
 table { width: 100%; border-collapse: collapse; }
 th { text-align: left; font-size: 11.5px; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: .06em; padding: 8px 12px; border-bottom: 1px solid var(--line); }
@@ -195,12 +184,6 @@ input[type=range] { accent-color: var(--accent); width: 180px; }
 .acc.on { border-color: var(--text); }
 .acc.custom { position: relative; overflow: hidden; background: conic-gradient(#ff6b6b, #f5a524, #63d28d, #62b0ff, #b18cff, #e670b6, #ff6b6b); }
 .acc.custom input { position: absolute; inset: -8px; opacity: 0; cursor: pointer; }
-kbd { font-family: var(--mono); font-size: 12px; background: var(--bg); border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 5px; padding: 2px 7px; }
-.kbdbox { min-width: 160px; text-align: center; cursor: pointer; }
-.kbdbox.rec { border-color: var(--accent); color: var(--accent); }
-.upd { display: flex; align-items: center; gap: 14px; padding: 16px 18px; }
-.upd .ic { width: 40px; height: 40px; border-radius: 50%; display: flex; align-items: center; justify-content: center; background: var(--panel-2); color: var(--accent); font-size: 18px; flex: none; }
-.upd .grow { flex: 1; min-width: 0; }
 .bar { height: 6px; border-radius: 999px; background: var(--line); overflow: hidden; margin: 24px 0 20px; }
 .bar i { display: block; height: 100%; background: var(--accent); border-radius: 999px; transition: width .4s ease; }
 .bar.thin { margin: 8px 0 0; height: 4px; }
@@ -250,8 +233,3 @@ kbd { font-family: var(--mono); font-size: 12px; background: var(--bg); border: 
 .eta b { font-size: 1.35em; }
 .eta span { color: var(--text); }
 .eta-detail { text-align: right; margin: 4px 0 18px; font-variant-numeric: tabular-nums; }
-
-/* Vice modulu olarak bir sekmede calisirken: pencere dugmeleri Vice'a ait, baslik cubugu
-   surukleme bolgesi olmamali (yoksa Vice penceresini tasir). Vice <html>'e data-vice koyar. */
-html[data-vice] .winctl, html.in-vice .winctl { display: none; }
-html[data-vice] .titlebar, html.in-vice .titlebar { -webkit-app-region: no-drag; padding-right: 12px; }

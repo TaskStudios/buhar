@@ -1,24 +1,12 @@
 {
   "name": "buhar",
   "productName": "Buhar",
-  "version": "0.6.2",
-  "description": "SteamPipe için sade yükleme ve sürüm takip aracı",
-  "main": "src/main/main.js",
+  "version": "0.7.0",
+  "description": "SteamPipe uploader and Steam build/version tracker (Vice Terminal module)",
   "author": "Buhar",
   "license": "UNLICENSED",
   "private": true,
   "scripts": {
-    "start": "electron .",
-    "dev": "electron . --dev",
-    "test": "node --test test/*.test.js",
-    "dist": "electron-builder --win --config electron-builder.config.js",
-    "release": "electron-builder --win --config electron-builder.config.js --publish always"
-  },
-  "dependencies": {
-    "electron-updater": "^6.3.9"
-  },
-  "devDependencies": {
-    "electron": "^39.0.0",
-    "electron-builder": "^26.0.12"
+    "test": "node --test test/*.test.js"
   }
 }

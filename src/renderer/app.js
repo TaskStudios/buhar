@@ -2,13 +2,13 @@
 
 const call = (method, body) => window.buhar.call(method, body);
 
-let S = null;            // ana surecten gelen durum
-let U = { state: "idle" }; // guncelleme durumu
+let S = null;            // arka uctan gelen durum
 let sel = "";            // secili oyun
 let view = "project";    // project | settings
 let tab = "general";     // ayarlar sekmesi
 let job = null;          // ekranda gosterilen calisma
-let legacy = [];         // ice aktarilabilecek eski Buhar verileri
+let legacy = [];         // ice aktarilabilecek eski (Python) Buhar verileri
+let standalone = null;   // ice aktarilabilecek bagimsiz Buhar verisi: { found, projects, history }
 let sdk = null;          // Steamworks SDK ve steamcmd surum bilgisi
 let sdkBusy = "";        // "" | steamcmd | zip
 let sdkArm = false;      // zip kurulumu icin ikinci tik bekleniyor
@@ -89,13 +89,6 @@ function etaText(j) {
   return "Kalan süre hesaplanıyor…";
 }
 
-function fmtAgo(t) {
-  const s = Math.round((Date.now() - t) / 1000);
-  if (s < 60) return "az önce";
-  if (s < 3600) return Math.floor(s / 60) + " dk önce";
-  return Math.floor(s / 3600) + " sa önce";
-}
-
 // ---- gorunum --------------------------------------------------------------
 const darkQuery = window.matchMedia("(prefers-color-scheme: dark)");
 
@@ -112,6 +105,8 @@ function applyLook(s) {
   root.dataset.density = s.density || "normal";
   root.dataset.font = s.font || "system";
   root.style.setProperty("--r", (s.radius == null ? 10 : s.radius) + "px");
+  const zoom = (s.fontScale || 100) / 100;
+  if (window.buhar.zoom) window.buhar.zoom(zoom); else root.style.zoom = String(zoom);
   if (s.accent) {
     root.style.setProperty("--accent", s.accent);
     root.style.setProperty("--accent-ink", inkFor(s.accent));
@@ -149,9 +144,7 @@ function render() {
   else if (!S.settings.username) { pill.className = "pill bad"; pill.textContent = "Steam kullanıcı adı yok"; }
   else { pill.className = "pill ok"; pill.textContent = S.settings.username; }
   pill.title = S.steamcmd || "";
-  $("updateDot").hidden = !["available", "downloading", "ready"].includes(U.state);
   $("settingsBtn").classList.toggle("active", view === "settings");
-  drawBanner();
 
   if (!project() && S.projects.length) remember(S.projects[0].id);
   drawSidebar();
@@ -188,27 +181,18 @@ function drawSidebar() {
   });
 }
 
-function drawBanner() {
-  const el = $("banner");
-  if (U.state === "ready") {
-    el.innerHTML = `<span>Buhar <b>v${esc(U.version)}</b> indirildi.</span><span class="grow"></span><button class="btn small ghost" id="bnLater">Sonra</button><button class="btn small primary" id="bnInstall">Yeniden başlat ve kur</button>`;
-    el.hidden = !!drawBanner.dismissed;
-    $("bnLater").onclick = () => { drawBanner.dismissed = true; el.hidden = true; };
-    $("bnInstall").onclick = installUpdate;
-  } else {
-    el.hidden = true;
-  }
-}
-
-async function installUpdate() {
-  const r = await call("updateInstall");
-  if (r && r.error) toast(r.error);
-}
-
 function welcomeView() {
   const cmd = S.steamcmd ? `<span class="done">Bulundu ✓</span>` : `<button class="btn small" data-act="steamcmd">Yolunu göster</button>`;
   const user = S.settings.username ? `<span class="done">${esc(S.settings.username)} ✓</span>` : `<button class="btn small" data-act="settings">Gir</button>`;
-  const imp = legacy.length ? `<div class="note info" style="margin-bottom:18px">Eski Buhar verilerin bulundu: <code>${esc(legacy[0])}</code><div class="row" style="margin-top:8px"><button class="btn small primary" data-act="import" data-dir="${esc(legacy[0])}">Oyunları ve geçmişi içe aktar</button></div></div>` : "";
+  let imp = "";
+  if (standalone && standalone.found) {
+    const what = [standalone.projects ? `${standalone.projects} oyun` : "", standalone.history ? `${standalone.history} geçmiş kaydı` : ""].filter(Boolean).join(" ve ");
+    imp = `<div class="note info migrate"><b>Eski Buhar'daki ${standalone.projects ? standalone.projects + " oyunu" : "verileri"} aktar</b>
+      <span>Bilgisayarındaki bağımsız Buhar uygulamasında ${esc(what)} bulundu. Oyunlar, sürüm geçmişi, günlükler ve ayarlar buraya kopyalanır; eski dosyalara dokunulmaz.</span>
+      <div class="row" style="margin-top:8px"><button class="btn small primary" data-act="importStandalone">Aktar</button><button class="btn small ghost" data-act="skipStandalone">Şimdi değil</button></div></div>`;
+  } else if (legacy.length) {
+    imp = `<div class="note info" style="margin-bottom:18px">Eski Buhar verilerin bulundu: <code>${esc(legacy[0])}</code><div class="row" style="margin-top:8px"><button class="btn small primary" data-act="import" data-dir="${esc(legacy[0])}">Oyunları ve geçmişi içe aktar</button></div></div>`;
+  }
   return `<div class="welcome">
     <h1>Steam'e yüklemeye hazırlanalım</h1>
     <p>Üç adım var. Bittiğinde her yükleme tek tık ve her sürüm kayıt altında olur.</p>
@@ -226,6 +210,23 @@ function bindWelcome() {
   $$("[data-act=steamcmd]").forEach((b) => { b.onclick = pickSteamcmd; });
   $$("[data-act=add]").forEach((b) => { b.onclick = () => openProject(null); });
   $$("[data-act=import]").forEach((b) => { b.onclick = () => importLegacy(b.dataset.dir); });
+  $$("[data-act=importStandalone]").forEach((b) => { b.onclick = () => importStandalone(b); });
+  $$("[data-act=skipStandalone]").forEach((b) => { b.onclick = () => { standalone = null; render(); }; });
+}
+
+async function importStandalone(btn) {
+  if (btn) { btn.disabled = true; btn.textContent = "Aktarılıyor…"; }
+  try {
+    const r = await call("importStandalone");
+    S = r.state;
+    standalone = null;
+    toast(`${r.projects} oyun ve ${r.entries} geçmiş kaydı aktarıldı.`);
+    render();
+    loadScan();
+  } catch (e) {
+    toast(e.message, 7000);
+    if (btn) { btn.disabled = false; btn.textContent = "Aktar"; }
+  }
 }
 
 async function importLegacy(dir) {
@@ -546,9 +547,8 @@ function drawRun() {
 
 async function steamLogin() {
   try {
-    const r = await call("login");
-    if (r.opened) toast("Açılan pencerede şifreni ve Steam Guard kodunu gir. İşlem bitince pencereyi kapat; oturum hatırlanır.", 9000);
-    else openModal(`<h2>Steam girişi</h2><p>Bir terminalde şu komutu çalıştırıp şifreni ve Steam Guard kodunu gir. Oturum hatırlanır.</p><div class="log" style="margin-top:12px">${esc(r.command)}</div><div class="foot"><span></span><button class="btn primary" data-close>Tamam</button></div>`);
+    await call("login");
+    toast("Açılan \"Steam girişi\" sekmesinde şifreni ve Steam Guard kodunu gir. İşlem bitince sekmeyi kapatabilirsin; oturum hatırlanır.", 9000);
   } catch (e) { toast(e.message); }
 }
 
@@ -560,11 +560,12 @@ function openSettings(t) {
   render();
 }
 
-const TABS = [["general", "Genel"], ["look", "Görünüm"], ["system", "Sistem"], ["update", "Güncellemeler"]];
+const TABS = [["general", "Genel"], ["look", "Görünüm"], ["notify", "Bildirimler"]];
 
 function settingsView() {
-  const tabs = TABS.map(([id, name]) => `<button class="tab ${tab === id ? "on" : ""}" data-tab="${id}">${name}${id === "update" && ["available", "ready"].includes(U.state) ? `<span class="dot"></span>` : ""}</button>`).join("");
-  const pane = { general: generalPane, look: lookPane, system: systemPane, update: updatePane }[tab]();
+  if (!TABS.some(([id]) => id === tab)) tab = "general";
+  const tabs = TABS.map(([id, name]) => `<button class="tab ${tab === id ? "on" : ""}" data-tab="${id}">${name}</button>`).join("");
+  const pane = { general: generalPane, look: lookPane, notify: notifyPane }[tab]();
   return `<div class="settings"><nav class="tabs"><h1>Ayarlar</h1>${tabs}<button class="tab" id="backBtn" style="margin-top:12px">← Oyunlara dön</button></nav><div class="pane">${pane}</div></div>`;
 }
 
@@ -578,7 +579,7 @@ function generalPane() {
       <div class="grid">
         <label class="f full">Steam kullanıcı adı (giriş adın, görünen adın değil)
           <span class="row"><input type="text" id="sUser" value="${esc(s.username)}" spellcheck="false" autocomplete="off"><button class="btn" id="sUserSave">Kaydet</button></span>
-          <span class="help">Şifre burada sorulmaz ve saklanmaz. Girişi "Steam girişi" ile steamcmd penceresinde bir kez sen yaparsın.</span>
+          <span class="help">Şifre burada sorulmaz ve saklanmaz. Girişi "Steam girişi" ile açılan Vice terminal sekmesinde steamcmd'ye bir kez sen yaparsın.</span>
         </label>
         <label class="f full">steamcmd yolu
           <span class="row"><input type="text" id="sCmd" value="${esc(s.steamcmdPath)}" placeholder="${esc(S.steamcmd || "…\\sdk\\tools\\ContentBuilder\\builder\\steamcmd.exe")}" spellcheck="false"><button class="btn" id="sCmdPick">Gözat…</button><button class="btn" id="sCmdSave">Kaydet</button></span>
@@ -675,50 +676,11 @@ function lookPane() {
     </section>`;
 }
 
-function systemPane() {
+function notifyPane() {
   const s = S.settings;
-  return `<section class="card"><h2>Pencere ve tepsi</h2>
-      ${setrow("Kapatınca tepsiye küçült", "Pencereyi kapattığında Buhar saat yanındaki tepside çalışmaya devam eder.", toggle("closeToTray", s.closeToTray))}
-      ${setrow("Windows ile başlat", "Bilgisayar açılınca Buhar tepside sessizce başlar.", toggle("startWithWindows", s.startWithWindows))}
-      ${setrow("Tepside başlat", "Açılışta pencereyi gösterme.", toggle("startMinimized", s.startMinimized))}
-      ${setrow("Genel kısayol", "Buhar'ı her yerden göster/gizle. Tıkla ve tuşlara bas; silmek için Backspace.", `<button class="btn kbdbox" id="kbd">${s.globalShortcut ? s.globalShortcut.split("+").map((k) => `<kbd>${esc(k)}</kbd>`).join(" + ") : "Yok"}</button>`)}
-    </section>
-    <section class="card"><h2>Bildirimler</h2>
-      ${setrow("Masaüstü bildirimi", "Yükleme bitince ya da başarısız olunca, Buhar ön planda değilse bildirim gösterir.", toggle("notifications", s.notifications))}
+  return `<section class="card"><h2>Bildirimler</h2>
+      ${setrow("Masaüstü bildirimi", "Yükleme bitince, başarısız olunca ya da iptal edilince Windows bildirimi gösterir. Buhar sekmesi kapalıyken de çalışır; bildirime tıklayınca oyun açılır.", toggle("notifications", s.notifications))}
       ${setrow("Sesli uyarı", "Yükleme bitince ses çal.", toggle("soundOnDone", s.soundOnDone))}
-    </section>`;
-}
-
-function updateStateView() {
-  const st = U.state;
-  const map = {
-    idle: ["↻", "Güncellemeler henüz denetlenmedi.", ""],
-    checking: ["↻", "Denetleniyor…", ""],
-    latest: ["✓", "Buhar güncel.", U.checkedAt ? "Son denetim " + fmtAgo(U.checkedAt) : ""],
-    available: ["↓", `Yeni sürüm var: v${esc(U.version)}`, "İndirmek için düğmeye bas."],
-    downloading: ["↓", `v${esc(U.version || "")} indiriliyor… %${U.percent || 0}`, ""],
-    ready: ["★", `v${esc(U.version)} kurulmaya hazır`, "Yeniden başlatınca kurulur; yükleme sürerken beklenir."],
-    error: ["!", "Güncelleme denetlenemedi", esc(U.message || "")],
-    dev: ["⚙", "Geliştirici kipi", "Güncelleme yalnızca kurulu (paketlenmiş) uygulamada çalışır."],
-    unconfigured: ["⚙", "Güncelleme deposu ayarlanmamış", "<code>src/main/update-config.json</code> dosyasına GitHub kullanıcı adını yazıp yeniden derle."],
-    needToken: ["🔑", "GitHub token'ı gerekli", "Depo gizli; aşağıya okuma izni olan bir token gir."],
-  }[st] || ["?", st, ""];
-  let btn = `<button class="btn" id="uCheck" ${st === "checking" || st === "downloading" ? "disabled" : ""}>Şimdi denetle</button>`;
-  if (st === "available") btn = `<button class="btn primary" id="uDownload">İndir</button>`;
-  if (st === "ready") btn = `<button class="btn primary" id="uInstall">Yeniden başlat ve kur</button>`;
-  const bar = st === "downloading" ? `<div class="bar thin"><i style="width:${U.percent || 0}%"></i></div>` : st === "checking" ? `<div class="bar thin indet"><i></i></div>` : "";
-  const notes = (st === "available" || st === "ready") && U.notes ? `<div class="log" style="margin:0 18px 18px;max-height:180px">${esc(U.notes)}</div>` : "";
-  return `<div class="upd"><div class="ic">${map[0]}</div><div class="grow"><b>${map[1]}</b><div class="help">${map[2]}</div>${bar}</div>${btn}</div>${notes}`;
-}
-
-function updatePane() {
-  const s = S.settings;
-  return `<section class="card"><h2>Buhar v${esc(S.version)}</h2><div id="updBox">${updateStateView()}</div></section>
-    <section class="card"><h2>Ayarlar</h2>
-      ${setrow("Otomatik güncelle", "Açılışta ve 4 saatte bir denetler, yeni sürümü arka planda indirir.", toggle("autoUpdate", s.autoUpdate))}
-      ${U.privateRepo === false && !s.hasUpdateToken ? "" : setrow("GitHub token'ı (gizli depo için)", s.hasUpdateToken ? "Kayıtlı ✓ — Windows'un şifreleme kasasında saklanıyor." : "GitHub → Settings → Developer settings → Fine-grained token: yalnızca Buhar deposu, <i>Contents: Read-only</i>.",
-        `<input type="password" id="uToken" placeholder="${s.hasUpdateToken ? "••••••••••••" : "github_pat_…"}" style="width:220px" autocomplete="off"><button class="btn" id="uTokenSave">Kaydet</button>${s.hasUpdateToken ? `<button class="btn ghost danger" id="uTokenDel">Sil</button>` : ""}`)}
-      <div class="err" id="uErr" style="padding:0 18px 12px;margin:0"></div>
     </section>`;
 }
 
@@ -762,7 +724,7 @@ function bindSettings() {
       r.oninput = () => {
         const v = +r.value;
         $("rv-" + key).textContent = key === "fontScale" ? "%" + v : v + "px";
-        if (key === "radius") applyLook({ ...S.settings, radius: v });
+        if (key === "radius" || key === "fontScale") applyLook({ ...S.settings, [key]: v });
         clearTimeout(saveTimer);
         saveTimer = setTimeout(() => saveSetting({ [key]: v }, false), 250);
       };
@@ -770,46 +732,6 @@ function bindSettings() {
     $("lookReset").onclick = () => saveSetting({ theme: "buhar", accent: "", fontScale: 100, radius: 10, density: "normal", font: "system" });
   }
 
-  if (tab === "system") bindShortcutRecorder();
-
-  if (tab === "update") {
-    bindUpdateBox();
-    if ($("uTokenSave")) $("uTokenSave").onclick = async () => {
-      const v = $("uToken").value.trim();
-      if (!v) return;
-      try { S = await call("saveSettings", { updateToken: v }); render(); toast("Token kaydedildi."); call("updateCheck"); }
-      catch (e) { $("uErr").textContent = e.message; }
-    };
-    if ($("uTokenDel")) $("uTokenDel").onclick = () => saveSetting({ updateToken: "" });
-  }
-}
-
-function bindUpdateBox() {
-  if ($("uCheck")) $("uCheck").onclick = () => call("updateCheck");
-  if ($("uDownload")) $("uDownload").onclick = () => call("updateDownload");
-  if ($("uInstall")) $("uInstall").onclick = installUpdate;
-}
-
-function bindShortcutRecorder() {
-  const btn = $("kbd");
-  btn.onclick = () => {
-    btn.classList.add("rec");
-    btn.textContent = "Tuşlara bas…";
-    const onKey = async (e) => {
-      e.preventDefault();
-      e.stopPropagation();
-      if (["Control", "Alt", "Shift", "Meta"].includes(e.key)) return;
-      document.removeEventListener("keydown", onKey, true);
-      btn.classList.remove("rec");
-      if (e.key === "Escape") { render(); return; }
-      if (e.key === "Backspace" || e.key === "Delete") { saveSetting({ globalShortcut: "" }); return; }
-      const mods = [e.ctrlKey && "Ctrl", e.altKey && "Alt", e.shiftKey && "Shift", e.metaKey && "Super"].filter(Boolean);
-      let key = e.code.startsWith("Key") ? e.code.slice(3) : e.code.startsWith("Digit") ? e.code.slice(5) : /^F\d{1,2}$/.test(e.code) ? e.code : e.code === "Space" ? "Space" : "";
-      if (!key || !mods.length) { toast("En az bir değiştirici (Ctrl, Alt, Shift) ile bir harf, rakam ya da F tuşu kullan."); render(); return; }
-      saveSetting({ globalShortcut: [...mods, key].join("+") });
-    };
-    document.addEventListener("keydown", onKey, true);
-  };
 }
 
 // ---- pencereler -----------------------------------------------------------
@@ -910,9 +832,6 @@ async function openLog(id) {
 }
 
 // ---- baslangic ------------------------------------------------------------
-$("wMin").onclick = () => window.buhar.win("minimize");
-$("wMax").onclick = () => window.buhar.win("maximize");
-$("wClose").onclick = () => window.buhar.win("close");
 $("settingsBtn").onclick = () => (view === "settings" ? (view = "project", render(), loadScan()) : openSettings());
 $("loginBtn").onclick = steamLogin;
 $("addProjectBtn").onclick = () => openProject(null);
@@ -921,33 +840,21 @@ document.addEventListener("keydown", (e) => {
   if (e.key === "Escape" && !$("overlay").hidden) closeModal();
   else if (e.ctrlKey && e.key === ",") { e.preventDefault(); openSettings(); }
   else if (e.ctrlKey && e.key.toLowerCase() === "n" && $("overlay").hidden) { e.preventDefault(); openProject(null); }
-  else if (e.key === "F12") window.buhar.win("devtools");
 });
-// Basit odak: baslik cubuguna cift tiklayinca buyut/kucult.
-document.querySelector(".titlebar .drag").addEventListener("dblclick", () => window.buhar.win("maximize"));
 
 window.buhar.on("job", onJob);
 window.buhar.on("finished", onFinished);
 window.buhar.on("toast", (t) => toast(t, 7000));
 window.buhar.on("settings", (s) => { if (S) { S.settings = s; applyLook(s); } });
-window.buhar.on("win:state", (w) => document.body.classList.toggle("maximized", !!w.maximized));
 window.buhar.on("nav:project", (id) => { view = "project"; remember(id); closeModal(); render(); loadScan(); });
-window.buhar.on("nav:settings", (t) => openSettings(t));
-window.buhar.on("update", (st) => {
-  const was = U.state;
-  U = st;
-  if (st.state === "ready" && was !== "ready") drawBanner.dismissed = false;
-  if (!S) return;
-  if (view === "settings" && tab === "update" && $("updBox")) { $("updBox").innerHTML = updateStateView(); bindUpdateBox(); }
-  $("updateDot").hidden = !["available", "downloading", "ready"].includes(U.state);
-  drawBanner();
-});
 
 (async function init() {
   try { sel = localStorage.getItem("buhar.sel") || ""; } catch { sel = ""; }
   S = await call("state");
-  U = await call("updateStatus");
-  if (!S.projects.length) legacy = await call("legacyCandidates");
+  if (!S.projects.length) {
+    try { standalone = await call("standaloneData"); } catch { standalone = null; }
+    if (!standalone || !standalone.found) legacy = await call("legacyCandidates");
+  }
   if (S.running) {
     const e = S.history.find((x) => x.id === S.runningEntry);
     if (e) {
