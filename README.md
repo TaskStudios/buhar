@@ -82,3 +82,8 @@ Layout: `vice-module.json` (module manifest), `src/main/backend.js` (Vice backen
 `src/main/core.js` (app logic, no Electron/Vice dependency), `src/renderer/` (tab UI),
 `src/preload.js`. When releasing, bump `version` in both `vice-module.json` and `package.json`;
 Vice offers the update to users when the branch moves.
+
+## Credits
+
+Steam logo via [Simple Icons](https://simpleicons.org/) (CC0). Steam and the Steam logo are
+trademarks of Valve Corporation; Buhar is not affiliated with Valve.

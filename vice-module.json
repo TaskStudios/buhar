@@ -4,7 +4,7 @@
   "version": "0.7.0",
   "description": "SteamPipe uploader and Steam build/version tracker",
   "author": "TaskStudios",
-  "icon": "docs/icon.png",
+  "icon": "docs/icon-steam.svg",
   "repository": "https://github.com/TaskStudios/buhar",
   "backend": "src/main/backend.js",
   "ui": {
