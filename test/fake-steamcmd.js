@@ -1,29 +1,29 @@
-// Testler icin steamcmd taklidi. FAKE_MODE: ok | nologin
-// Gercek steamcmd gibi her satiri BUHAR_CONSOLE_LOG gunlugune de zaman damgasiyla yazar;
-// ilerleme noktalari gunlukte ayri satirlardir.
+// Fake steamcmd for the tests. FAKE_MODE: ok | nologin
+// Like the real steamcmd it also writes every line with a timestamp to the SPU_CONSOLE_LOG log;
+// progress dots are separate lines there.
 const fs = require("fs");
 const path = require("path");
 
 const args = process.argv.slice(2);
 const mode = process.env.FAKE_MODE || "ok";
-const clog = process.env.BUHAR_CONSOLE_LOG;
+const clog = process.env.SPU_CONSOLE_LOG;
 const delay = +(process.env.FAKE_DELAY || 0);
 const stamp = () => "[" + new Date().toISOString().replace("T", " ").slice(0, 19) + "] ";
-const log = (t) => { if (clog) try { fs.appendFileSync(clog, stamp() + t + "\n"); } catch { /* gunluk klasoru yok */ } };
+const log = (t) => { if (clog) try { fs.appendFileSync(clog, stamp() + t + "\n"); } catch { /* no log folder */ } };
 const say = (t) => { process.stdout.write(t + "\n"); log(t); };
 const dots = (n) => { for (let i = 0; i < n; i++) log("."); };
 const sleep = (ms) => ms && Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 
 say("Steam Console Client (c) Valve Corporation - version 1773188060");
 say("-- type 'quit' to exit --");
-if (!args.includes("+login")) process.exit(0); // "+quit": yalnizca kendini gunceller
+if (!args.includes("+login")) process.exit(0); // "+quit": only updates itself
 say("Loading Steam API...OK");
 say(`Logging in user '${args[args.indexOf("+login") + 1]}' to Steam Public...`);
 if (mode === "nologin") {
   say("Cached credentials not found.");
   say("password: ");
   say("FAILED (Invalid Password)");
-  process.exit(0); // gercek steamcmd de hata durumunda 0 donebilir
+  process.exit(0); // the real steamcmd may also exit with 0 on errors
 }
 say("OK");
 const script = args[args.indexOf("+run_app_build") + 1];

@@ -5,15 +5,15 @@
   --mono: ui-monospace, "Cascadia Mono", Consolas, "SF Mono", Menlo, monospace;
   --sans: "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, sans-serif;
   --font: var(--sans);
-  --r: 10px;               /* kose yuvarlakligi (Ayarlar > Gorunum) */
-  --d: 1;                  /* yogunluk carpani */
+  --r: 10px;               /* corner radius (Settings > Appearance) */
+  --d: 1;                  /* density factor */
   color-scheme: dark;
 }
-[data-theme="mor"]   { --bg: #120e17; --panel: #1a1422; --panel-2: #221a2c; --line: #34283f; --text: #eee8f3; --muted: #9d91ac; --accent: #e670b6; --accent-ink: #1f0715; }
-[data-theme="orman"] { --bg: #0c1310; --panel: #131c17; --panel-2: #19251e; --line: #27362d; --text: #e5ede8; --muted: #8b9d92; --accent: #63d28d; --accent-ink: #04150b; }
-[data-theme="gece"]  { --bg: #050506; --panel: #0d0d10; --panel-2: #141418; --line: #222228; --text: #ececf1; --muted: #8a8a96; --accent: #f5a524; --accent-ink: #1d1200; }
-[data-theme="kum"]   { --bg: #f3efe7; --panel: #fbf8f2; --panel-2: #ede7db; --line: #ddd4c4; --text: #2a241b; --muted: #776c5c; --accent: #b4561f; --accent-ink: #ffffff; --ok: #3f7d3a; --bad: #b3322b; --warn: #8f6200; color-scheme: light; }
-[data-theme="acik"]  { --bg: #f4f5f7; --panel: #ffffff; --panel-2: #f0f2f5; --line: #dde1e7; --text: #1a1f27; --muted: #5f6b7a; --accent: #1668c4; --accent-ink: #ffffff; --ok: #17804d; --bad: #c9302c; --warn: #9a6a00; color-scheme: light; }
+[data-theme="violet"] { --bg: #120e17; --panel: #1a1422; --panel-2: #221a2c; --line: #34283f; --text: #eee8f3; --muted: #9d91ac; --accent: #e670b6; --accent-ink: #1f0715; }
+[data-theme="forest"] { --bg: #0c1310; --panel: #131c17; --panel-2: #19251e; --line: #27362d; --text: #e5ede8; --muted: #8b9d92; --accent: #63d28d; --accent-ink: #04150b; }
+[data-theme="night"]  { --bg: #050506; --panel: #0d0d10; --panel-2: #141418; --line: #222228; --text: #ececf1; --muted: #8a8a96; --accent: #f5a524; --accent-ink: #1d1200; }
+[data-theme="sand"]   { --bg: #f3efe7; --panel: #fbf8f2; --panel-2: #ede7db; --line: #ddd4c4; --text: #2a241b; --muted: #776c5c; --accent: #b4561f; --accent-ink: #ffffff; --ok: #3f7d3a; --bad: #b3322b; --warn: #8f6200; color-scheme: light; }
+[data-theme="light"]  { --bg: #f4f5f7; --panel: #ffffff; --panel-2: #f0f2f5; --line: #dde1e7; --text: #1a1f27; --muted: #5f6b7a; --accent: #1668c4; --accent-ink: #ffffff; --ok: #17804d; --bad: #c9302c; --warn: #9a6a00; color-scheme: light; }
 [data-density="compact"] { --d: .78; font-size: 13px; }
 [data-density="comfy"] { --d: 1.22; }
 [data-font="bahnschrift"] { --font: "Bahnschrift", "Segoe UI", system-ui, sans-serif; }
@@ -30,7 +30,7 @@ button, input, select, textarea { font: inherit; color: inherit; }
 ::-webkit-scrollbar-thumb:hover { background-color: var(--muted); }
 ::-webkit-scrollbar-track { background: transparent; }
 
-/* ---- ust cubuk (pencereyi Vice cizer; burada yalnizca marka ve Steam durumu) ---- */
+/* ---- top bar (Vice draws the window; this is only the brand and the Steam status) ---- */
 .titlebar { display: flex; align-items: center; height: 44px; flex: none; padding: 0 12px 0 16px; border-bottom: 1px solid var(--line); background: var(--panel); user-select: none; }
 .brand { display: flex; align-items: center; gap: 10px; font-weight: 650; font-size: 15px; letter-spacing: .01em; }
 .brand small { color: var(--muted); font-weight: 400; font-size: 12px; }
@@ -38,7 +38,7 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .titlebar .grow { flex: 1; }
 .tb-right { display: flex; align-items: center; gap: 8px; }
 
-/* ---- yerlesim ---- */
+/* ---- layout ---- */
 .layout { display: grid; grid-template-columns: 236px 1fr; flex: 1; min-height: 0; }
 .side { border-right: 1px solid var(--line); padding: calc(14px * var(--d)) 10px 10px; overflow: auto; display: flex; flex-direction: column; background: color-mix(in srgb, var(--panel) 45%, var(--bg)); }
 .side-title { color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: .08em; padding: 0 8px 8px; }
@@ -145,7 +145,7 @@ a { color: var(--accent); text-decoration: none; } a:hover { text-decoration: un
 .steps li { display: flex; align-items: center; justify-content: space-between; gap: 12px; background: var(--panel); border: 1px solid var(--line); border-radius: var(--r); padding: 12px 14px; }
 .steps .done { color: var(--ok); font-size: 12.5px; }
 
-/* ---- ayarlar sayfasi ---- */
+/* ---- settings page ---- */
 .settings { display: grid; grid-template-columns: 180px 1fr; gap: 28px; max-width: 1000px; margin: 0 auto; }
 .tabs { display: flex; flex-direction: column; gap: 2px; position: sticky; top: 0; align-self: start; }
 .tabs h1 { font-size: 22px; margin: 0 0 14px 10px; }
@@ -190,7 +190,7 @@ input[type=range] { accent-color: var(--accent); width: 180px; }
 .bar.indet i { width: 35%; animation: slide 1.4s ease-in-out infinite; }
 @keyframes slide { 0% { transform: translateX(-110%); } 100% { transform: translateX(300%); } }
 
-/* ---- pencereler ---- */
+/* ---- dialogs ---- */
 .overlay { position: fixed; inset: 0; background: rgba(0, 0, 0, .55); display: flex; align-items: flex-start; justify-content: center; padding: 6vh 16px; overflow: auto; z-index: 10; }
 .overlay[hidden], .toast[hidden], .loader[hidden], .btn[hidden] { display: none; }
 .modal { background: var(--panel); border: 1px solid var(--line); border-radius: calc(var(--r) * 1.4); width: 100%; max-width: 660px; padding: 22px; }
@@ -227,7 +227,7 @@ input[type=range] { accent-color: var(--accent); width: 180px; }
   .grid, .depot { grid-template-columns: 1fr; }
 }
 
-/* yukleme ekrani: genel ilerleme ve kalan sure */
+/* upload screen: overall progress and time left */
 .bar.big { height: 10px; margin: 22px 0 10px; }
 .eta { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; font-variant-numeric: tabular-nums; }
 .eta b { font-size: 1.35em; }

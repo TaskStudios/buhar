@@ -1,6 +1,7 @@
 "use strict";
-// Siradaki surum numarasini onerir. Uc kaynaga bakar: son yuklenen surum,
-// Unity proje ayarlarindaki surum ve son yuklemeden beri atilan git commit'leri.
+// Suggests the next version number from three sources: the last uploaded version, the version
+// in the Unity project settings and the git commits since the last upload.
+// (Feature keywords include Turkish words too: commit messages may be in either language.)
 
 const BREAKING = /BREAKING|^\w+(\([^)]*\))?!:/m;
 const FEATURE = /(^|[^\p{L}\p{N}_])(feat|feature|add|added|new|yeni|ekle\p{L}*|eklen\p{L}*)(?![\p{L}\p{N}_])/iu;
@@ -24,10 +25,10 @@ function suggest(last, unity = "", commits = []) {
   const base = parse(last);
   const u = parse(unity);
   if (!base) {
-    if (u) return { pick: fmt(u), reason: "Unity proje ayarlarındaki sürüm kullanıldı.", options: [{ kind: "unity", version: fmt(u) }] };
+    if (u) return { pick: fmt(u), reason: "Using the version from the Unity project settings.", options: [{ kind: "unity", version: fmt(u) }] };
     return {
       pick: "0.1.0",
-      reason: "Bu araçla ilk yükleme. Oyunun mevcut sürümünü biliyorsan onu yaz.",
+      reason: "First upload with this tool. If the game already has a version, type it.",
       options: [{ kind: "first", version: "0.1.0" }, { kind: "first", version: "1.0.0" }],
     };
   }
@@ -37,14 +38,14 @@ function suggest(last, unity = "", commits = []) {
 
   if (u && greater(u, base) > 0) {
     options.unshift({ kind: "unity", version: fmt(u) });
-    return { pick: fmt(u), reason: `Unity'de sürüm ${fmt(u)} olarak ayarlanmış; son yüklenen v${fmt(base)}.`, options };
+    return { pick: fmt(u), reason: `Unity is set to version ${fmt(u)}; the last upload was v${fmt(base)}.`, options };
   }
   let kind = "patch";
-  let reason = `Son yüklenen v${fmt(base)}; küçük artış önerildi.`;
+  let reason = `Last upload was v${fmt(base)}; suggesting a patch bump.`;
   if (commits.length) {
     kind = classify(commits);
-    const why = { patch: "yalnızca düzeltme gibi görünüyor", minor: "yeni içerik ya da özellik var", major: "geriye uyumsuz değişiklik işaretlenmiş" }[kind];
-    reason = `Son yüklemeden beri ${commits.length} commit, ${why}.`;
+    const why = { patch: "looks like fixes only", minor: "new content or features", major: "a breaking change is marked" }[kind];
+    reason = `${commits.length} commit${commits.length === 1 ? "" : "s"} since the last upload: ${why}.`;
   }
   return { pick: bumps[kind], reason, options };
 }
