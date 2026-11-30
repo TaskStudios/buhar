@@ -126,24 +126,85 @@ test("dogrulamalar", async () => {
   assert.throws(() => core.saveProject({ name: "x", appId: "abc", depots: [{ id: "1", path: "/a" }] }), ApiError);
   assert.throws(() => core.saveSettings({ username: "a b; rm" }), ApiError);
   assert.throws(() => core.saveSettings({ accent: "red" }), ApiError);
-  assert.throws(() => core.saveSettings({ globalShortcut: "Ctrl+Alt+B; calc" }), ApiError);
   fs.rmSync(path.join(content, "oyun.exe"));
   await assert.rejects(core.upload({ projectId: pid, version: "1.0.0" }), ApiError);
 });
 
-test("ayarlar kismi kaydedilir, token disari verilmez", () => {
+test("ayarlar kismi kaydedilir, bagimsiz uygulamanin ayarlari yok sayilir", () => {
   const { core } = setup();
-  core.saveSettings({ fontScale: 500, density: "compact", accent: "#AABBCC", theme: "yok" });
+  core.saveSettings({ fontScale: 500, density: "compact", accent: "#AABBCC", theme: "yok", notifications: false });
   const s = core.state().settings;
   assert.equal(s.fontScale, 140);
   assert.equal(s.density, "compact");
   assert.equal(s.accent, "#aabbcc");
   assert.equal(s.theme, "buhar");
+  assert.equal(s.notifications, false);
   assert.equal(s.username, "deneme_kullanici");
-  core.saveSettings({ updateToken: "github_pat_" + "x".repeat(40) });
-  assert.equal(core.state().settings.hasUpdateToken, true);
-  assert.equal(core.state().settings.updateToken, undefined);
-  assert.equal(core.updateToken(), "github_pat_" + "x".repeat(40));
+  core.saveSettings({ updateToken: "github_pat_" + "x".repeat(40), closeToTray: true, globalShortcut: "Ctrl+B" });
+  for (const k of ["updateToken", "hasUpdateToken", "closeToTray", "globalShortcut", "autoUpdate", "startWithWindows"]) {
+    assert.equal(core.state().settings[k], undefined, k);
+  }
+});
+
+test("Steam girisi komutu", () => {
+  const { core } = setup();
+  const cmd = core.loginCommand();
+  assert.equal(cmd.command, FAKE);
+  assert.deepEqual(cmd.args, ["+login", "deneme_kullanici", "+quit"]);
+  assert.equal(cmd.cwd, path.dirname(FAKE));
+  core.saveSettings({ username: "" });
+  assert.throws(() => core.loginCommand(), ApiError);
+});
+
+test("bagimsiz Buhar verisi aktarilir", () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "buhar-test-"));
+  const old = path.join(root, "Buhar");
+  fs.mkdirSync(path.join(old, "logs"), { recursive: true });
+  fs.writeFileSync(path.join(old, "config.json"), JSON.stringify({
+    settings: { username: "eski_ad", theme: "orman", fontScale: 120, closeToTray: false, updateToken: "enc:xyz", globalShortcut: "Ctrl+Alt+B" },
+    projects: [
+      { id: "p1", name: "Oyun 1", appId: "5", depots: [{ id: "6", path: "C:/x", exclude: [] }], branches: [], lastVersion: "1.2.0" },
+      { id: "p2", name: "Oyun 2", appId: "7", depots: [{ id: "8", path: "C:/y", exclude: [] }], branches: ["beta"], lastVersion: "" },
+    ],
+  }));
+  fs.writeFileSync(path.join(old, "history.json"), JSON.stringify([
+    { id: "aa01", projectId: "p1", version: "1.2.0", status: "success", startedAt: 2 },
+    { id: "aa02", projectId: "p1", version: "1.1.0", status: "running", startedAt: 1 },
+  ]));
+  fs.writeFileSync(path.join(old, "logs", "aa01.log"), "gunluk\n");
+  process.env.BUHAR_STANDALONE_DIR = old;
+  try {
+    assert.equal(Core.standaloneDir(), path.resolve(old));
+    const core = new Core({ dataDir: path.join(root, "data"), version: "test" });
+    assert.deepEqual(core.standaloneData(), { found: true, projects: 2, history: 2, dir: path.resolve(old) });
+    assert.equal(core.standaloneData(path.join(root, "yok")).found, false);
+    core.saveSettings({ theme: "gece" }); // burada degistirilen ayar korunur
+    let sent = null;
+    core.on("settings", (s) => { sent = s; });
+    const r = core.importStandalone();
+    assert.equal(r.projects, 2);
+    assert.equal(r.entries, 2);
+    assert.equal(r.state.projects.length, 2);
+    const s = r.state.settings;
+    assert.equal(s.username, "eski_ad");
+    assert.equal(s.fontScale, 120);
+    assert.equal(s.theme, "gece");
+    for (const k of ["closeToTray", "updateToken", "globalShortcut"]) assert.equal(s[k], undefined, k);
+    assert.ok(sent && sent.username === "eski_ad");
+    assert.equal(core.store.entry("aa02").status, "interrupted");
+    assert.equal(core.log("aa01").text, "gunluk\n");
+    const saved = JSON.parse(fs.readFileSync(path.join(root, "data", "config.json"), "utf8"));
+    assert.equal(saved.projects.length, 2);
+    assert.equal(saved.settings.closeToTray, undefined);
+    // Oyunlar geldikten sonra artik teklif edilmez; tekrar aktarmak bir sey eklemez.
+    assert.equal(core.standaloneData().found, false);
+    const again = core.importStandalone();
+    assert.equal(again.projects + again.entries, 0);
+    // Eski klasor oldugu gibi kalir.
+    assert.ok(fs.existsSync(path.join(old, "config.json")));
+  } finally {
+    delete process.env.BUHAR_STANDALONE_DIR;
+  }
 });
 
 test("eski Buhar verisi ice aktarilir", () => {

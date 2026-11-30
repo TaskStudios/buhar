@@ -116,20 +116,6 @@ function unityVersion(dir) {
   } catch { return ""; }
 }
 
-// Kullanicinin sifresini kendisinin girecegi ayri bir konsol acar.
-// Sifre bu araca hic ugramaz; steamcmd oturumu kendi klasorunde saklar.
-function openLoginConsole(steamcmd, username) {
-  if (IS_WINDOWS) {
-    // cmd /k ""C:\yol\steamcmd.exe" +login ad +quit": dis tirnaklari cmd kendisi atar.
-    const child = spawn("cmd.exe", ["/k", `""${steamcmd}" +login ${username} +quit"`], {
-      cwd: path.dirname(steamcmd), detached: true, stdio: "ignore", windowsVerbatimArguments: true,
-    });
-    child.unref();
-    return { opened: true };
-  }
-  return { opened: false, command: [steamcmd, "+login", username, "+quit"].map((a) => (a.includes(" ") ? `"${a}"` : a)).join(" ") };
-}
-
 // Tek bir steamcmd calistirmasi. "update" (anlik durum) ve "done" olaylari yayar.
 class Job extends EventEmitter {
   // consoleLog: steamcmd'nin kendi logs/console_log.txt dosyasi. Windows'ta steamcmd
@@ -436,4 +422,4 @@ class Job extends EventEmitter {
   }
 }
 
-module.exports = { IS_WINDOWS, findSteamcmd, scanFolder, gitInfo, gitLogSince, unityVersion, openLoginConsole, Job, isDir, isFile };
+module.exports = { IS_WINDOWS, findSteamcmd, scanFolder, gitInfo, gitLogSince, unityVersion, Job, isDir, isFile };

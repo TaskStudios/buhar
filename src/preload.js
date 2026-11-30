@@ -1,9 +1,10 @@
 "use strict";
-// Arayuze yalnizca bu kucuk API acilir; Node ve Electron'a dogrudan erisim yoktur.
+// Arayuze yalnizca bu kucuk API acilir; Node'a dogrudan erisim yoktur.
+// Vice'ta ipcRenderer modulun arka ucuna (src/main/backend.js) baglanir.
 
-const { contextBridge, ipcRenderer } = require("electron");
+const { contextBridge, ipcRenderer, webFrame } = require("electron");
 
-const EVENTS = ["job", "finished", "settings", "update", "toast", "win:state", "nav:project", "nav:settings"];
+const EVENTS = ["job", "finished", "settings", "toast", "nav:project"];
 
 contextBridge.exposeInMainWorld("buhar", {
   async call(method, body) {
@@ -17,6 +18,10 @@ contextBridge.exposeInMainWorld("buhar", {
     ipcRenderer.on(event, handler);
     return () => ipcRenderer.removeListener(event, handler);
   },
-  win: (action) => ipcRenderer.send("win", action),
+  // Ayarlar > Gorunum > Yazi boyutu: sekmenin tamamini buyutur (medya sorgulari da buna uyar).
+  zoom(factor) {
+    const f = Number(factor);
+    if (webFrame && f >= 0.5 && f <= 2) webFrame.setZoomFactor(f);
+  },
   platform: process.platform,
 });
