@@ -39,7 +39,7 @@ class Core extends EventEmitter {
     this.store = new Store(opts.dataDir);
     this.version = opts.version || "0.0.0";
     this.steam = opts.steam || NO_STEAM;
-    this.sources = opts.sources || [{ kind: "standalone", dir: Core.standaloneDir() }];
+    this.sources = opts.sources || Core.defaultSources(opts.dataDir);
     this.job = null;
   }
 
@@ -283,8 +283,18 @@ class Core extends EventEmitter {
   }
 
   // ---- importing older data -------------------------------------------------
-  // The standalone desktop app kept its data in %APPDATA%\Buhar. Tests can point
-  // SPU_STANDALONE_DIR somewhere else.
+  // Where earlier versions kept their data:
+  //  - "module":     the Buhar Vice module (id "buhar"), a sibling of this module's data folder
+  //                  (<Vice user data>\module-data\buhar);
+  //  - "standalone": the standalone desktop app, %APPDATA%\Buhar.
+  static defaultSources(dataDir) {
+    return [
+      { kind: "module", dir: path.join(path.dirname(path.resolve(dataDir)), "buhar") },
+      { kind: "standalone", dir: Core.standaloneDir() },
+    ];
+  }
+
+  // Tests can point SPU_STANDALONE_DIR somewhere else.
   static standaloneDir() {
     if (process.env.SPU_STANDALONE_DIR) return path.resolve(process.env.SPU_STANDALONE_DIR);
     const appData = process.env.APPDATA || path.join(os.homedir(), "AppData", "Roaming");
@@ -308,7 +318,11 @@ class Core extends EventEmitter {
   migrationSources() {
     if (this.store.config.projects.length) return [];
     const out = [];
+    const seen = new Set();
     for (const { kind, dir } of this.sources) {
+      const key = process.platform === "win32" ? path.resolve(dir).toLowerCase() : path.resolve(dir);
+      if (seen.has(key)) continue;
+      seen.add(key);
       const d = this.inspectData(dir);
       if (d.found) out.push({ kind, ...d });
     }

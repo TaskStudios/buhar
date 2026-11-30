@@ -15,6 +15,7 @@ const steam = new SteamLink({
 });
 
 const core = new Core({ dataDir: vice.dataDir, version: app.getVersion(), steam });
+vice.log("data folder:", vice.dataDir);
 
 const send = (channel, data) => vice.ui.send(channel, data);
 

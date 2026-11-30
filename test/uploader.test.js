@@ -265,7 +265,7 @@ function writeOldData(dir, settings) {
 
 test("standalone app data is imported", () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "spu-test-"));
-  const old = path.join(root, "Buhar");
+  const old = path.join(root, "Roaming", "Buhar");
   writeOldData(old, { username: "old_name", theme: "orman", fontScale: 120, closeToTray: false, updateToken: "enc:xyz", globalShortcut: "Ctrl+Alt+B" });
   process.env.SPU_STANDALONE_DIR = old;
   try {
@@ -300,6 +300,41 @@ test("standalone app data is imported", () => {
   } finally {
     delete process.env.SPU_STANDALONE_DIR;
   }
+});
+
+test("Buhar module data (sibling data folder) is offered and imported", () => {
+  // Vice's layout: <user data>\module-data\<module id>
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "spu-test-"));
+  const moduleData = path.join(root, "module-data");
+  const buhar = path.join(moduleData, "buhar");
+  writeOldData(buhar, { username: "old_name", steamcmdPath: "C:/sdk/steamcmd.exe", theme: "kum", density: "comfy" });
+  const standalone = path.join(root, "Roaming", "Buhar");
+  writeOldData(standalone, { theme: "gece" });
+  process.env.SPU_STANDALONE_DIR = standalone;
+  try {
+    const dataDir = path.join(moduleData, "steampipe-uploader");
+    assert.deepEqual(Core.defaultSources(dataDir).map((s) => s.kind), ["module", "standalone"]);
+    const core = new Core({ dataDir, version: "test" });
+    const offered = core.migrationSources();
+    assert.deepEqual(offered.map((s) => [s.kind, s.dir, s.projects, s.history]), [
+      ["module", path.resolve(buhar), 2, 2],
+      ["standalone", path.resolve(standalone), 2, 2],
+    ]);
+    const r = core.importSource("module");
+    assert.equal(r.projects, 2);
+    assert.equal(r.entries, 2);
+    assert.equal(r.state.settings.theme, "sand");
+    assert.equal(r.state.settings.density, "comfy");
+    assert.equal(r.state.settings.username, undefined); // Steam Core takes the username over itself
+    assert.equal(core.log("aa01").text, "log\n");
+    assert.deepEqual(core.migrationSources(), []);
+    assert.ok(fs.existsSync(path.join(buhar, "config.json")));
+  } finally {
+    delete process.env.SPU_STANDALONE_DIR;
+  }
+  // Nothing is offered when the sibling folders don't exist.
+  const empty = new Core({ dataDir: path.join(root, "other", "module-data", "steampipe-uploader"), version: "test", sources: Core.defaultSources(path.join(root, "other", "module-data", "steampipe-uploader")).slice(0, 1) });
+  assert.deepEqual(empty.migrationSources(), []);
 });
 
 test("a data folder can be imported by hand", () => {
