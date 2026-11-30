@@ -1,20 +1,22 @@
 {
-  "id": "buhar",
-  "name": "Buhar",
-  "version": "0.7.0",
-  "description": "SteamPipe uploader and Steam build/version tracker",
+  "id": "steampipe-uploader",
+  "name": "SteamPipe Uploader",
+  "version": "1.0.0",
+  "description": "Upload builds to Steam via SteamPipe and keep a version history of every build.",
   "author": "TaskStudios",
   "icon": "docs/icon-steam.svg",
-  "repository": "https://github.com/TaskStudios/buhar",
+  "repository": "https://github.com/TaskStudios/vice-steampipe-uploader",
   "backend": "src/main/backend.js",
   "ui": {
     "entry": "src/renderer/index.html",
     "preload": "src/preload.js",
-    "title": "Buhar"
+    "title": "SteamPipe Uploader"
   },
   "titlebar": {
     "icon": "docs/titlebar.svg",
-    "title": "Buhar — Steam'e yükle"
+    "title": "SteamPipe Uploader"
   },
-  "permissions": ["notifications", "shell", "filesystem", "terminal"]
+  "requires": { "steam-core": "^0.1.0" },
+  "uses": ["agent-tools"],
+  "permissions": ["notifications", "shell", "filesystem"]
 }

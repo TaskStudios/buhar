@@ -1,31 +1,31 @@
 <!DOCTYPE html>
-<html lang="tr" data-theme="buhar">
+<html lang="en" data-theme="steam">
 <head>
 <meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Buhar</title>
+<title>SteamPipe Uploader</title>
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
 <header class="titlebar">
-  <div class="brand"><span class="mark" aria-hidden="true"></span>Buhar<small id="appVersion"></small></div>
+  <div class="brand"><span class="mark" aria-hidden="true"></span>SteamPipe Uploader<small id="appVersion"></small></div>
   <div class="grow"></div>
   <div class="tb-right">
     <span class="pill" id="cmdPill"></span>
-    <button class="btn ghost" id="loginBtn">Steam girişi</button>
+    <button class="btn ghost" id="loginBtn">Steam login</button>
   </div>
 </header>
 
 <div class="layout">
   <aside class="side">
-    <div class="side-title">Oyunlar</div>
+    <div class="side-title">Games</div>
     <nav id="projectList"></nav>
-    <button class="btn dashed" id="addProjectBtn">+ Oyun ekle</button>
+    <button class="btn dashed" id="addProjectBtn">+ Add game</button>
     <div class="side-foot">
       <button class="navbtn" id="settingsBtn">
         <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>
-        Ayarlar
+        Settings
       </button>
     </div>
   </aside>

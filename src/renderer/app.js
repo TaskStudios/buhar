@@ -1,42 +1,41 @@
 "use strict";
 
-const call = (method, body) => window.buhar.call(method, body);
+const call = (method, body) => window.uploader.call(method, body);
 
-let S = null;            // arka uctan gelen durum
-let sel = "";            // secili oyun
+let S = null;            // state from the backend
+let steam = null;        // Steam Core status: { available, error, username, steamcmdPath, steamcmdFound, sdk } (null = loading)
+let sel = "";            // selected game
 let view = "project";    // project | settings
-let tab = "general";     // ayarlar sekmesi
-let job = null;          // ekranda gosterilen calisma
-let legacy = [];         // ice aktarilabilecek eski (Python) Buhar verileri
-let standalone = null;   // ice aktarilabilecek bagimsiz Buhar verisi: { found, projects, history }
-let sdk = null;          // Steamworks SDK ve steamcmd surum bilgisi
-let sdkBusy = "";        // "" | steamcmd | zip
-let sdkArm = false;      // zip kurulumu icin ikinci tik bekleniyor
-const drafts = {};       // oyun basina form taslagi
-const scans = {};        // oyun basina klasor ozeti
-const suggests = {};     // oyun basina surum onerisi
-const filters = {};      // oyun basina gecmis aramasi
+let tab = "general";     // settings tab
+let job = null;          // the run shown on screen
+let migration = [];      // old data that can be imported: [{ kind, dir, projects, history }]
+const drafts = {};       // form draft per game
+const scans = {};        // folder summary per game
+const suggests = {};     // version suggestion per game
+const filters = {};      // history search per game
 let loaderOpen = false;
 let loaderLog = false;
 
 const THEMES = [
-  ["system", "Sistem", null],
-  ["buhar", "Buhar", ["#0e1116", "#161b22", "#62b0ff", "#29313c"]],
-  ["mor", "Mor", ["#120e17", "#1a1422", "#e670b6", "#34283f"]],
-  ["orman", "Orman", ["#0c1310", "#131c17", "#63d28d", "#27362d"]],
-  ["gece", "Gece", ["#050506", "#0d0d10", "#f5a524", "#222228"]],
-  ["kum", "Kum", ["#f3efe7", "#fbf8f2", "#b4561f", "#ddd4c4"]],
-  ["acik", "Açık", ["#f4f5f7", "#ffffff", "#1668c4", "#dde1e7"]],
+  ["system", "System", null],
+  ["steam", "Steam", ["#0e1116", "#161b22", "#62b0ff", "#29313c"]],
+  ["violet", "Violet", ["#120e17", "#1a1422", "#e670b6", "#34283f"]],
+  ["forest", "Forest", ["#0c1310", "#131c17", "#63d28d", "#27362d"]],
+  ["night", "Night", ["#050506", "#0d0d10", "#f5a524", "#222228"]],
+  ["sand", "Sand", ["#f3efe7", "#fbf8f2", "#b4561f", "#ddd4c4"]],
+  ["light", "Light", ["#f4f5f7", "#ffffff", "#1668c4", "#dde1e7"]],
 ];
 const ACCENTS = ["#62b0ff", "#7c8cff", "#b18cff", "#e670b6", "#ff6b6b", "#f5a524", "#e8c547", "#63d28d", "#2ec4b6"];
 const PROJECT_COLORS = ["", "#62b0ff", "#b18cff", "#e670b6", "#ff6b6b", "#f5a524", "#63d28d", "#2ec4b6"];
-const KIND = { patch: "Düzeltme", minor: "Yeni içerik", major: "Büyük sürüm", unity: "Unity'deki", first: "" };
-const STAGES = ["Hazırlanıyor", "Steam'e bağlanılıyor", "Dosyalar taranıyor", "Değişen dosyalar yükleniyor", "Tamamlanıyor"];
+const KIND = { patch: "Fix", minor: "New content", major: "Major", unity: "From Unity", first: "" };
+const STAGES = ["Preparing", "Connecting to Steam", "Scanning files", "Uploading changed files", "Finishing"];
 const UNITY_EXCLUDES = ["*.pdb", "*_BurstDebugInformation_DoNotShip*", "*_BackUpThisFolder_ButDontShipItWithYourGame*"];
 
 const $ = (id) => document.getElementById(id);
 const $$ = (q, root = document) => Array.from(root.querySelectorAll(q));
 const esc = (s) => String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
+const nEntries = (n) => `${n} history ${n === 1 ? "entry" : "entries"}`;
 
 function toast(text, ms) {
   const el = $("toast");
@@ -48,48 +47,48 @@ function toast(text, ms) {
 
 function remember(id) {
   sel = id;
-  try { localStorage.setItem("buhar.sel", id); } catch { /* onemli degil */ }
+  try { localStorage.setItem("spu.sel", id); } catch { /* not important */ }
 }
 
-// ---- bicimlendirme --------------------------------------------------------
+// ---- formatting -----------------------------------------------------------
 function fmtBytes(n) {
   if (!n) return "0 MB";
-  if (n >= 1073741824) return (n / 1073741824).toFixed(2).replace(".", ",") + " GB";
-  if (n >= 1048576) return (n / 1048576).toFixed(1).replace(".", ",") + " MB";
+  if (n >= 1073741824) return (n / 1073741824).toFixed(2) + " GB";
+  if (n >= 1048576) return (n / 1048576).toFixed(1) + " MB";
   return Math.max(1, Math.round(n / 1024)) + " KB";
 }
-const fmtCount = (n) => Number(n || 0).toLocaleString("tr-TR");
-const fmtDate = (t) => new Date(t * 1000).toLocaleString("tr-TR", { day: "2-digit", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" });
+const fmtCount = (n) => Number(n || 0).toLocaleString("en-US");
+const fmtDate = (t) => new Date(t * 1000).toLocaleString("en-GB", { day: "2-digit", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" });
 function fmtDuration(s) {
   s = Math.round(s || 0);
-  return s >= 60 ? Math.floor(s / 60) + " dk " + (s % 60) + " sn" : s + " sn";
+  return s >= 60 ? Math.floor(s / 60) + " min " + (s % 60) + " s" : s + " s";
 }
-// Kalan sure: kaba ve sakin ("yaklasik 4 dk"), saniye saniye zıplamaz.
+// Time left: rough and calm ("about 4 min"), it doesn't jump every second.
 function fmtEta(s) {
   if (s == null) return "";
-  if (s < 45) return "1 dakikadan az";
+  if (s < 45) return "less than a minute";
   const m = Math.round(s / 60);
-  return m < 60 ? "yaklaşık " + m + " dk" : "yaklaşık " + Math.floor(m / 60) + " sa " + (m % 60) + " dk";
+  return m < 60 ? "about " + m + " min" : "about " + Math.floor(m / 60) + " h " + (m % 60) + " min";
 }
-const fmtMB = (mb) => (mb >= 1024 ? (mb / 1024).toFixed(2).replace(".", ",") + " GB" : Math.round(mb) + " MB");
+const fmtMB = (mb) => (mb >= 1024 ? (mb / 1024).toFixed(2) + " GB" : Math.round(mb) + " MB");
 
-// Asamanin ayrintisi: "Taranan 4,10 / 6,40 GB · 75 MB/sn"
+// Detail of the current phase: "Scanned 4.10 / 6.40 GB · 75 MB/s"
 function phaseDetail(j) {
   if (!j.phase || j.percent == null || j.mb == null) return "";
   const total = j.percent > 0 ? j.mb * 100 / j.percent : null;
-  const what = j.phase === "scan" ? "Taranan" : "Yüklenen";
-  return `${what} ${fmtMB(j.mb)}${total ? " / " + fmtMB(total) : ""}${j.rate ? " · " + String(j.rate).replace(".", ",") + " MB/sn" : ""}`;
+  const what = j.phase === "scan" ? "Scanned" : "Uploaded";
+  return `${what} ${fmtMB(j.mb)}${total ? " / " + fmtMB(total) : ""}${j.rate ? " · " + j.rate + " MB/s" : ""}`;
 }
 
-// Kalan sure cumlesi. Henuz baslamamis yukleme suresi onceki build'den tahmin edilir.
+// Time-left sentence. The upload time of a phase that hasn't started is taken from the previous build.
 function etaText(j) {
   if (j.status !== "running") return "";
-  if (j.eta != null) return fmtEta(j.eta) + " kaldı";
-  if (j.phase === "scan" && j.etaScan != null) return "Tarama " + fmtEta(j.etaScan).replace("yaklaşık ", "~") + " · yükleme süresi tarama bitince belli olur";
-  return "Kalan süre hesaplanıyor…";
+  if (j.eta != null) return fmtEta(j.eta) + " left";
+  if (j.phase === "scan" && j.etaScan != null) return "Scan " + fmtEta(j.etaScan).replace("about ", "~") + " · upload time is known once the scan ends";
+  return "Estimating time left…";
 }
 
-// ---- gorunum --------------------------------------------------------------
+// ---- look -----------------------------------------------------------------
 const darkQuery = window.matchMedia("(prefers-color-scheme: dark)");
 
 function inkFor(hex) {
@@ -100,13 +99,13 @@ function inkFor(hex) {
 
 function applyLook(s) {
   const root = document.documentElement;
-  const theme = s.theme === "system" ? (darkQuery.matches ? "buhar" : "acik") : (s.theme || "buhar");
+  const theme = s.theme === "system" ? (darkQuery.matches ? "steam" : "light") : (s.theme || "steam");
   root.dataset.theme = theme;
   root.dataset.density = s.density || "normal";
   root.dataset.font = s.font || "system";
   root.style.setProperty("--r", (s.radius == null ? 10 : s.radius) + "px");
   const zoom = (s.fontScale || 100) / 100;
-  if (window.buhar.zoom) window.buhar.zoom(zoom); else root.style.zoom = String(zoom);
+  if (window.uploader.zoom) window.uploader.zoom(zoom); else root.style.zoom = String(zoom);
   if (s.accent) {
     root.style.setProperty("--accent", s.accent);
     root.style.setProperty("--accent-ink", inkFor(s.accent));
@@ -117,7 +116,60 @@ function applyLook(s) {
 }
 darkQuery.addEventListener("change", () => S && applyLook(S.settings));
 
-// ---- surum onerisi ----------------------------------------------------------
+// ---- Steam Core -------------------------------------------------------------
+const steamReady = () => !!(steam && steam.available && !steam.error && steam.username && steam.steamcmdFound);
+
+let steamLoading = null;
+let steamAt = 0;
+// Asks the backend for Steam Core's status (when the tab is shown, focused, or modules change).
+function refreshSteam(force) {
+  if (steamLoading || (!force && Date.now() - steamAt < 1500)) return steamLoading;
+  steamLoading = call("steam")
+    .then((s) => setSteam(s))
+    .catch((e) => setSteam({ available: false, error: e.message }))
+    .finally(() => { steamLoading = null; steamAt = Date.now(); });
+  return steamLoading;
+}
+
+function setSteam(s) {
+  const before = JSON.stringify(steam);
+  steam = s;
+  if (S && JSON.stringify(steam) !== before) {
+    const typing = ["INPUT", "TEXTAREA", "SELECT"].includes((document.activeElement || {}).tagName);
+    if (view === "settings" || !project() || !steam.available || !typing) render();
+    else drawPill();
+  }
+}
+
+function drawPill() {
+  const pill = $("cmdPill");
+  let cls = "pill bad", text;
+  if (!steam) { cls = "pill"; text = "Checking Steam Core…"; }
+  else if (!steam.available) text = "Steam Core missing";
+  else if (steam.error) text = "Steam Core error";
+  else if (!steam.steamcmdFound) text = "steamcmd not found";
+  else if (!steam.username) text = "No Steam username";
+  else { cls = "pill ok"; text = steam.username; }
+  pill.className = cls;
+  pill.textContent = text;
+  pill.title = steam ? (steam.error || steam.steamcmdPath || "") : "";
+  $("loginBtn").disabled = !steamReady();
+}
+
+async function openSteamCore() {
+  try { await call("openSteamCore"); } catch (e) { toast(e.message, 7000); }
+}
+
+function needsCoreView() {
+  return `<div class="welcome">
+    <h1>SteamPipe Uploader needs Steam Core</h1>
+    <p>Steam Core holds your Steam username, steamcmd and the Steamworks SDK for all Steam modules.</p>
+    <div class="note bad">${esc((steam && steam.error) || "Steam Core is not installed or is turned off.")}</div>
+    <p class="help">Open Vice → <b>Modules</b>, then install or turn on <b>Steam Core</b>. This page updates by itself.</p>
+  </div>`;
+}
+
+// ---- version suggestion -------------------------------------------------------
 function bumps(last) {
   const m = /^(\d+)(?:\.(\d+))?(?:\.(\d+))?/.exec(last || "");
   if (!m) return ["0.1.0", "1.0.0"];
@@ -135,21 +187,18 @@ function draftFor(p) {
   return drafts[p.id];
 }
 
-// ---- ana cizim ------------------------------------------------------------
+// ---- main render ------------------------------------------------------------
 function render() {
   $("appVersion").textContent = "v" + S.version;
   applyLook(S.settings);
-  const pill = $("cmdPill");
-  if (!S.steamcmd) { pill.className = "pill bad"; pill.textContent = "steamcmd bulunamadı"; }
-  else if (!S.settings.username) { pill.className = "pill bad"; pill.textContent = "Steam kullanıcı adı yok"; }
-  else { pill.className = "pill ok"; pill.textContent = S.settings.username; }
-  pill.title = S.steamcmd || "";
+  drawPill();
   $("settingsBtn").classList.toggle("active", view === "settings");
 
   if (!project() && S.projects.length) remember(S.projects[0].id);
   drawSidebar();
 
   if (view === "settings") { $("main").innerHTML = settingsView(); bindSettings(); return; }
+  if (steam && !steam.available) { $("main").innerHTML = needsCoreView(); drawLoader(); return; }
   const p = project();
   $("main").innerHTML = p ? projectView(p) : welcomeView();
   if (p) bindProject(p); else bindWelcome();
@@ -160,7 +209,7 @@ function drawSidebar() {
   $("projectList").innerHTML = S.projects.map((p) =>
     `<button class="proj ${p.id === sel && view === "project" ? "active" : ""}" data-id="${esc(p.id)}" draggable="true" ${p.color ? `style="--pc:${esc(p.color)}"` : ""}>
       <i class="pdot"></i><span class="ptxt"><b>${esc(p.name)}</b><span class="sub">${esc(p.appId)}${p.lastVersion ? " · v" + esc(p.lastVersion) : ""}</span></span>
-      ${p.id === runningId ? `<i class="live" title="Yükleniyor"></i>` : ""}
+      ${p.id === runningId ? `<i class="live" title="Uploading"></i>` : ""}
     </button>`).join("");
   $$(".proj").forEach((b) => {
     b.onclick = () => { view = "project"; remember(b.dataset.id); render(); loadScan(); };
@@ -181,124 +230,124 @@ function drawSidebar() {
   });
 }
 
+const SOURCE_NAMES = { module: "the Buhar module", standalone: "the Buhar desktop app" };
+
+function migrationCard() {
+  if (S.projects.length || !migration.length) return "";
+  return migration.map((m) => {
+    const what = [m.projects ? plural(m.projects, "game") : "", m.history ? nEntries(m.history) : ""].filter(Boolean).join(" and ");
+    const from = SOURCE_NAMES[m.kind] || "an older version";
+    return `<div class="note info migrate"><b>Import ${m.projects ? plural(m.projects, "game") : "your data"} from ${esc(from)}</b>
+      <span>Found ${esc(what)} in ${esc(from)} (<code>${esc(m.dir)}</code>). Games, version history, logs and look settings are copied here; the old data is left untouched.</span>
+      <div class="row" style="margin-top:8px"><button class="btn small primary" data-import="${esc(m.kind)}">Import</button><button class="btn small ghost" data-skip="${esc(m.kind)}">Not now</button></div></div>`;
+  }).join("");
+}
+
 function welcomeView() {
-  const cmd = S.steamcmd ? `<span class="done">Bulundu ✓</span>` : `<button class="btn small" data-act="steamcmd">Yolunu göster</button>`;
-  const user = S.settings.username ? `<span class="done">${esc(S.settings.username)} ✓</span>` : `<button class="btn small" data-act="settings">Gir</button>`;
-  let imp = "";
-  if (standalone && standalone.found) {
-    const what = [standalone.projects ? `${standalone.projects} oyun` : "", standalone.history ? `${standalone.history} geçmiş kaydı` : ""].filter(Boolean).join(" ve ");
-    imp = `<div class="note info migrate"><b>Eski Buhar'daki ${standalone.projects ? standalone.projects + " oyunu" : "verileri"} aktar</b>
-      <span>Bilgisayarındaki bağımsız Buhar uygulamasında ${esc(what)} bulundu. Oyunlar, sürüm geçmişi, günlükler ve ayarlar buraya kopyalanır; eski dosyalara dokunulmaz.</span>
-      <div class="row" style="margin-top:8px"><button class="btn small primary" data-act="importStandalone">Aktar</button><button class="btn small ghost" data-act="skipStandalone">Şimdi değil</button></div></div>`;
-  } else if (legacy.length) {
-    imp = `<div class="note info" style="margin-bottom:18px">Eski Buhar verilerin bulundu: <code>${esc(legacy[0])}</code><div class="row" style="margin-top:8px"><button class="btn small primary" data-act="import" data-dir="${esc(legacy[0])}">Oyunları ve geçmişi içe aktar</button></div></div>`;
-  }
+  const s = steam || {};
+  const core = !steam ? `<span class="help">Checking…</span>`
+    : steam.username && steam.steamcmdFound ? `<span class="done">${esc(s.username)} ✓</span>`
+    : `<button class="btn small" data-act="core">Open Steam Core</button>`;
   return `<div class="welcome">
-    <h1>Steam'e yüklemeye hazırlanalım</h1>
-    <p>Üç adım var. Bittiğinde her yükleme tek tık ve her sürüm kayıt altında olur.</p>
-    ${imp}
+    <h1>Let's get ready to upload to Steam</h1>
+    <p>Three steps. After that every upload is one click and every version is on record.</p>
+    ${migrationCard()}
     <ul class="steps">
-      <li><span>1. steamcmd (Steamworks SDK içinde gelir)</span>${cmd}</li>
-      <li><span>2. Steam kullanıcı adın</span>${user}</li>
-      <li><span>3. Oyununu ekle (App ID, Depot ID, build klasörü)</span><button class="btn small primary" data-act="add">Oyun ekle</button></li>
+      <li><span>1. Set up Steam Core (Steam username and steamcmd)</span>${core}</li>
+      <li><span>2. Sign in to Steam once</span><button class="btn small" data-act="login" ${steamReady() ? "" : "disabled"}>Steam login</button></li>
+      <li><span>3. Add your game (App ID, Depot ID, build folder)</span><button class="btn small primary" data-act="add">Add game</button></li>
     </ul>
   </div>`;
 }
 
 function bindWelcome() {
-  $$("[data-act=settings]").forEach((b) => { b.onclick = () => openSettings("general"); });
-  $$("[data-act=steamcmd]").forEach((b) => { b.onclick = pickSteamcmd; });
+  $$("[data-act=core]").forEach((b) => { b.onclick = openSteamCore; });
+  $$("[data-act=login]").forEach((b) => { b.onclick = steamLogin; });
   $$("[data-act=add]").forEach((b) => { b.onclick = () => openProject(null); });
-  $$("[data-act=import]").forEach((b) => { b.onclick = () => importLegacy(b.dataset.dir); });
-  $$("[data-act=importStandalone]").forEach((b) => { b.onclick = () => importStandalone(b); });
-  $$("[data-act=skipStandalone]").forEach((b) => { b.onclick = () => { standalone = null; render(); }; });
+  $$("[data-import]").forEach((b) => { b.onclick = () => importSource(b.dataset.import, b); });
+  $$("[data-skip]").forEach((b) => { b.onclick = () => { migration = migration.filter((m) => m.kind !== b.dataset.skip); render(); }; });
 }
 
-async function importStandalone(btn) {
-  if (btn) { btn.disabled = true; btn.textContent = "Aktarılıyor…"; }
-  try {
-    const r = await call("importStandalone");
-    S = r.state;
-    standalone = null;
-    toast(`${r.projects} oyun ve ${r.entries} geçmiş kaydı aktarıldı.`);
-    render();
-    loadScan();
-  } catch (e) {
+function afterImport(r) {
+  S = r.state;
+  migration = [];
+  toast(`Imported ${plural(r.projects, "game")} and ${nEntries(r.entries)}.`);
+  render();
+  loadScan();
+}
+
+async function importSource(kind, btn) {
+  if (btn) { btn.disabled = true; btn.textContent = "Importing…"; }
+  try { afterImport(await call("importSource", { kind })); }
+  catch (e) {
     toast(e.message, 7000);
-    if (btn) { btn.disabled = false; btn.textContent = "Aktar"; }
+    if (btn) { btn.disabled = false; btn.textContent = "Import"; }
   }
 }
 
-async function importLegacy(dir) {
-  try {
-    const r = await call("importLegacy", { dir });
-    S = r.state;
-    legacy = legacy.filter((d) => d !== dir);
-    toast(`${r.projects} oyun ve ${r.entries} geçmiş kaydı içe aktarıldı.`);
-    render();
-    loadScan();
-  } catch (e) { toast(e.message, 7000); }
-}
-
-async function pickSteamcmd() {
-  const r = await call("pickFile", { title: "steamcmd.exe dosyasını seç", exe: true, start: S.steamcmd || undefined });
+async function importFolder() {
+  const r = await call("pickFolder", { title: "Choose an old data folder (with config.json)" });
   if (!r.path) return;
-  try { S = await call("saveSettings", { steamcmdPath: r.path }); render(); toast("steamcmd yolu kaydedildi."); }
-  catch (e) { toast(e.message); }
+  try { afterImport(await call("importFolder", { dir: r.path })); }
+  catch (e) { toast(e.message, 7000); }
 }
 
 function scanLine(p) {
   const sc = scans[p.id];
   if (!sc) return "";
   const missing = sc.depots.filter((d) => !d.exists);
-  if (missing.length) return `<span style="color:var(--bad)">Klasör bulunamadı: depot ${esc(missing.map((d) => d.id).join(", "))}</span>`;
+  if (missing.length) return `<span style="color:var(--bad)">Folder not found: depot ${esc(missing.map((d) => d.id).join(", "))}</span>`;
   const files = sc.depots.reduce((a, d) => a + d.files, 0);
   const bytes = sc.depots.reduce((a, d) => a + d.bytes, 0);
   const more = sc.depots.some((d) => d.partial) ? "+" : "";
-  return `<span>${fmtCount(files)}${more} dosya · ${fmtBytes(bytes)}${more}</span>` + (sc.commit ? `<span>git <code>${esc(sc.commit)}</code></span>` : "");
+  return `<span>${fmtCount(files)}${more} files · ${fmtBytes(bytes)}${more}</span>` + (sc.commit ? `<span>git <code>${esc(sc.commit)}</code></span>` : "");
 }
 
 function projectView(p) {
   const d = draftFor(p);
   const branches = p.branches || [];
-  const opts = [`<option value="">Sadece yükle, canlıya alma</option>`]
-    .concat(branches.map((b) => `<option value="${esc(b)}" ${d.branch === b ? "selected" : ""}>${esc(b)} dalında canlıya al</option>`)).join("");
+  const opts = [`<option value="">Upload only, don't set live</option>`]
+    .concat(branches.map((b) => `<option value="${esc(b)}" ${d.branch === b ? "selected" : ""}>Set live on ${esc(b)}</option>`)).join("");
   const sg = suggestionFor(p);
   const chips = sg.options.map((o) => `<button class="chip ${o.version === sg.pick ? "pick" : ""}" data-v="${esc(o.version)}">${KIND[o.kind] ? `<small>${esc(KIND[o.kind])}</small>` : ""}${esc(o.version)}</button>`).join("");
-  const fill = sg.commits.length ? `<button class="linkbtn" id="fillNotes">Son ${sg.commits.length} commit'ten doldur</button>` : "";
+  const fill = sg.commits.length ? `<button class="linkbtn" id="fillNotes">Fill from the last ${plural(sg.commits.length, "commit")}</button>` : "";
+  const setup = steam && !steamReady()
+    ? `<div class="note warn">${esc(steam.error || (!steam.steamcmdFound ? "steamcmd was not found." : "No Steam username is set."))} <button class="btn small" data-act="core">Open Steam Core settings</button></div>`
+    : "";
   return `<div class="wrap">
     <div class="head">
       <div>
         <h1>${esc(p.name)}</h1>
-        <div class="meta"><span>App ID <code>${esc(p.appId)}</code></span><span>${p.depots.length} depot</span><span id="scanLine" style="display:contents">${scanLine(p)}</span></div>
+        <div class="meta"><span>App ID <code>${esc(p.appId)}</code></span><span>${plural(p.depots.length, "depot")}</span><span id="scanLine" style="display:contents">${scanLine(p)}</span></div>
       </div>
       <div class="actions">
-        <button class="btn ghost" id="openFolder" title="Build klasörünü Gezgin'de aç">Klasörü aç</button>
-        <a class="btn ghost" href="https://partner.steamgames.com/apps/builds/${esc(p.appId)}" target="_blank" rel="noopener">Steamworks'te aç ↗</a>
-        <button class="btn" id="editBtn">Düzenle</button>
+        <button class="btn ghost" id="openFolder" title="Open the build folder in Explorer">Open folder</button>
+        <a class="btn ghost" href="https://partner.steamgames.com/apps/builds/${esc(p.appId)}" target="_blank" rel="noopener">Open in Steamworks ↗</a>
+        <button class="btn" id="editBtn">Edit</button>
       </div>
     </div>
 
     <section class="card">
-      <h2>Yeni yükleme</h2>
+      <h2>New upload</h2>
       <div class="card-body">
+        ${setup}
         <div class="grid">
-          <label class="f">Sürüm
+          <label class="f">Version
             <input type="text" id="fVersion" value="${esc(d.version)}" placeholder="1.0.0" spellcheck="false">
             <span class="chips">${chips}</span>
             <span class="help">${esc(sg.reason)}</span>
           </label>
-          <label class="f">Yüklendikten sonra
+          <label class="f">After uploading
             <select id="fBranch" ${d.preview ? "disabled" : ""}>${opts}</select>
-            <span class="help">Oyuncuların gördüğü <b>default</b> dalını Steam yalnızca Steamworks panelinden değiştirtir.</span>
+            <span class="help">Steam only lets you change the <b>default</b> branch players get in the Steamworks dashboard.</span>
           </label>
-          <label class="f full"><span class="row" style="justify-content:space-between"><span>Bu sürümde ne değişti?</span>${fill}</span>
-            <textarea id="fNotes" placeholder="İlk satır Steamworks'teki build açıklamasına yazılır">${esc(d.notes)}</textarea>
+          <label class="f full"><span class="row" style="justify-content:space-between"><span>What changed in this version?</span>${fill}</span>
+            <textarea id="fNotes" placeholder="The first line becomes the build description in Steamworks">${esc(d.notes)}</textarea>
           </label>
         </div>
         <div class="foot">
-          <label class="check"><input type="checkbox" id="fPreview" ${d.preview ? "checked" : ""}> Önizleme: hiçbir şey yüklenmez, yalnızca kontrol edilir</label>
-          <button class="btn primary" id="uploadBtn" ${S.running ? "disabled" : ""}>${d.preview ? "Önizlemeyi çalıştır" : "Steam'e yükle"}</button>
+          <label class="check"><input type="checkbox" id="fPreview" ${d.preview ? "checked" : ""}> Preview: nothing is uploaded, the build is only checked</label>
+          <button class="btn primary" id="uploadBtn" ${S.running ? "disabled" : ""}>${d.preview ? "Run preview" : "Upload to Steam"}</button>
         </div>
         <div class="err" id="uploadErr"></div>
       </div>
@@ -306,37 +355,37 @@ function projectView(p) {
     </section>
 
     <section class="card">
-      <h2>Sürüm geçmişi</h2>
-      ${S.history.some((e) => e.projectId === p.id) ? `<div class="filter"><input type="text" id="hFilter" placeholder="Sürüm, not ya da BuildID ara" value="${esc(filters[p.id] || "")}" spellcheck="false"></div>` : ""}
+      <h2>Version history</h2>
+      ${S.history.some((e) => e.projectId === p.id) ? `<div class="filter"><input type="text" id="hFilter" placeholder="Search version, notes or BuildID" value="${esc(filters[p.id] || "")}" spellcheck="false"></div>` : ""}
       <div id="historyBox">${historyView(p)}</div>
     </section>
   </div>`;
 }
 
 function statusBadge(e) {
-  if (e.status === "running") return `<span class="badge live">Sürüyor</span>`;
-  if (e.status === "success") return e.preview ? `<span class="badge">Önizleme tamam</span>` : `<span class="badge ok">Yüklendi</span>`;
-  if (e.status === "cancelled") return `<span class="badge warn">İptal edildi</span>`;
-  if (e.status === "interrupted") return `<span class="badge warn">Yarıda kaldı</span>`;
-  return `<span class="badge bad">Başarısız</span>`;
+  if (e.status === "running") return `<span class="badge live">Running</span>`;
+  if (e.status === "success") return e.preview ? `<span class="badge">Preview OK</span>` : `<span class="badge ok">Uploaded</span>`;
+  if (e.status === "cancelled") return `<span class="badge warn">Cancelled</span>`;
+  if (e.status === "interrupted") return `<span class="badge warn">Interrupted</span>`;
+  return `<span class="badge bad">Failed</span>`;
 }
 
 function historyView(p) {
   const all = S.history.filter((e) => e.projectId === p.id);
-  if (!all.length) return `<div class="empty">Henüz yükleme yok. İlk yüklemeden sonra her sürüm burada listelenir.</div>`;
-  // "canli" rozeti filtreden bagimsiz hesaplanir.
+  if (!all.length) return `<div class="empty">No uploads yet. After the first upload every version is listed here.</div>`;
+  // The "live" badge does not depend on the search.
   const liveIds = new Set();
   const seen = {};
   for (const e of all) if (e.branch && e.status === "success" && !seen[e.branch]) { seen[e.branch] = true; liveIds.add(e.id); }
   const q = (filters[p.id] || "").toLowerCase().trim();
   const rows = q ? all.filter((e) => [e.version, e.notes, e.buildId, e.branch, e.commit].join(" ").toLowerCase().includes(q)) : all;
-  if (!rows.length) return `<div class="empty">Aramaya uyan kayıt yok.</div>`;
+  if (!rows.length) return `<div class="empty">No entries match the search.</div>`;
   const body = rows.map((e) => {
     let branch = `<span class="sub">—</span>`;
     if (e.branch && e.status === "success") {
-      branch = liveIds.has(e.id) ? `<span class="badge live" title="Bu araçla bu dala alınan son build">${esc(e.branch)} · canlı</span>` : `<span class="badge">${esc(e.branch)}</span>`;
+      branch = liveIds.has(e.id) ? `<span class="badge live" title="The last build this tool set live on this branch">${esc(e.branch)} · live</span>` : `<span class="badge">${esc(e.branch)}</span>`;
     } else if (e.branch) branch = `<span class="badge">${esc(e.branch)}</span>`;
-    const sub = [e.notes ? esc(e.notes.split("\n")[0]) : "", e.commit ? `git <code>${esc(e.commit)}</code>` : ""].filter(Boolean).join(" · ");
+    const sub = [e.notes ? esc(e.notes.split("\n")[0]) : "", e.commit ? `git <code>${esc(e.commit)}</code>` : "", e.agent ? `by AI (${esc(e.agent)})` : ""].filter(Boolean).join(" · ");
     const diff = e.summary ? `<div class="sub">${esc(e.summary)}</div>` : "";
     const fail = e.status === "failed" && e.hint ? `<div class="sub" style="color:var(--bad)">${esc(e.hint)}</div>` : "";
     return `<tr>
@@ -344,19 +393,19 @@ function historyView(p) {
       <td>${statusBadge(e)}${sub ? `<div class="sub">${sub}</div>` : ""}${diff}${fail}</td>
       <td>${branch}</td>
       <td class="num">${e.buildId ? esc(e.buildId) : `<span class="sub">—</span>`}</td>
-      <td class="num">${fmtBytes(e.bytes)}<div class="sub">${fmtCount(e.files)} dosya</div></td>
+      <td class="num">${fmtBytes(e.bytes)}<div class="sub">${fmtCount(e.files)} files</div></td>
       <td class="num">${fmtDate(e.startedAt)}<div class="sub">${e.status === "running" ? "" : fmtDuration(e.duration)}</div></td>
-      <td class="tools">${e.status === "running" ? "" : `<button class="btn small ghost" data-log="${esc(e.id)}">Günlük</button> <button class="btn small ghost danger" data-del="${esc(e.id)}">Sil</button>`}</td>
+      <td class="tools">${e.status === "running" ? "" : `<button class="btn small ghost" data-log="${esc(e.id)}">Log</button> <button class="btn small ghost danger" data-del="${esc(e.id)}">Delete</button>`}</td>
     </tr>`;
   }).join("");
   return `<div class="table-wrap"><table>
-    <thead><tr><th>Sürüm</th><th>Durum</th><th>Dal</th><th>BuildID</th><th>Boyut</th><th>Tarih</th><th></th></tr></thead>
+    <thead><tr><th>Version</th><th>Status</th><th>Branch</th><th>BuildID</th><th>Size</th><th>Date</th><th></th></tr></thead>
     <tbody>${body}</tbody></table></div>`;
 }
 
 function bindHistory(p) {
   $$("[data-log]").forEach((b) => { b.onclick = () => openLog(b.dataset.log); });
-  $$("[data-del]").forEach((b) => { b.onclick = () => confirmBox("Bu kayıt geçmişten silinsin mi?", "Steam'deki build'e dokunulmaz; yalnızca buradaki kayıt silinir.", "Kaydı sil", async () => { S = await call("deleteEntry", { id: b.dataset.del }); render(); }); });
+  $$("[data-del]").forEach((b) => { b.onclick = () => confirmBox("Delete this entry from the history?", "The build on Steam is not touched; only this record is removed.", "Delete entry", async () => { S = await call("deleteEntry", { id: b.dataset.del }); render(); }); });
 }
 
 function bindProject(p) {
@@ -371,6 +420,7 @@ function bindProject(p) {
   $("fBranch").onchange = (e) => { d.branch = e.target.value; };
   $("fPreview").onchange = (e) => { d.preview = e.target.checked; render(); };
   $$(".chip").forEach((c) => { c.onclick = (ev) => { ev.preventDefault(); d.version = c.dataset.v; d.touched = true; $("fVersion").value = c.dataset.v; }; });
+  $$("[data-act=core]").forEach((b) => { b.onclick = openSteamCore; });
   $("editBtn").onclick = () => openProject(p);
   $("openFolder").onclick = () => call("openPath", { path: p.depots[0].path });
   $("uploadBtn").onclick = () => startUpload(p);
@@ -386,17 +436,17 @@ async function loadScan() {
     scans[p.id] = await call("scan", { projectId: p.id });
     const el = $("scanLine");
     if (el && view === "project" && project() && project().id === p.id) el.innerHTML = scanLine(p);
-  } catch { /* ozet gosterilemese de olur */ }
+  } catch { /* the summary is optional */ }
   try {
     suggests[p.id] = await call("suggest", { projectId: p.id });
     const d = draftFor(p);
     if (!d.touched) d.version = suggests[p.id].pick;
     const typing = [$("fNotes"), $("fVersion"), $("hFilter")].includes(document.activeElement);
     if (view === "project" && project() && project().id === p.id && $("overlay").hidden && !typing) render();
-  } catch { /* yerel tahmin kalir */ }
+  } catch { /* keep the local guess */ }
 }
 
-// ---- yukleme --------------------------------------------------------------
+// ---- upload ---------------------------------------------------------------
 function newJob(snap, extra) {
   return { entryId: snap.entryId, status: "running", lines: [], next: 0, stage: 0, percent: null, elapsed: 0, overall: null, eta: null, phase: "", mb: null, rate: null, ...extra };
 }
@@ -407,7 +457,7 @@ async function startUpload(p) {
   $("uploadBtn").disabled = true;
   try {
     const res = await call("upload", { projectId: p.id, version: d.version, notes: d.notes, branch: d.branch, preview: d.preview });
-    job = newJob(res, { projectId: p.id, version: d.version.replace(/^[vV]/, ""), preview: d.preview });
+    if (!job || job.entryId !== res.entryId) job = newJob(res, { projectId: p.id, version: d.version.replace(/^[vV]/, ""), preview: d.preview });
     loaderOpen = true;
     loaderLog = false;
     S = await call("state");
@@ -418,14 +468,27 @@ async function startUpload(p) {
   }
 }
 
-// Ana surecten gelen ilerleme olayi. Satirlar parca parca gelir (from..next).
+// An upload was started (here or by an AI agent): show it.
+async function onStarted(info) {
+  if (job && job.entryId === info.entryId) return;
+  S = await call("state");
+  job = newJob({ entryId: info.entryId }, { projectId: info.projectId, version: info.version, preview: info.preview });
+  loaderOpen = true;
+  view = "project";
+  remember(info.projectId);
+  closeModal();
+  render();
+  resync();
+}
+
+// Progress event from the backend. Lines arrive in chunks (from..next).
 function onJob(snap) {
   if (!job || job.entryId !== snap.entryId) {
     const e = S && S.history.find((x) => x.id === snap.entryId);
     if (!e) return;
     job = newJob(snap, { projectId: e.projectId, version: e.version, preview: e.preview });
   }
-  if (snap.from > job.next) { resync(); return; }   // arada satir kacti
+  if (snap.from > job.next) { resync(); return; }   // lines were missed
   job.lines = job.lines.concat(snap.lines.slice(job.next - snap.from));
   job.next = snap.next;
   Object.assign(job, {
@@ -456,14 +519,14 @@ async function onFinished(entry) {
 }
 
 function resultNote() {
-  if (job.status === "success") return `<div class="note ok">${job.preview ? "Önizleme sorunsuz bitti. Hiçbir şey yüklenmedi." : "v" + esc(job.version) + " Steam'e yüklendi" + (job.buildId ? " (BuildID " + esc(job.buildId) + ")." : ".")}</div>`;
-  if (job.status === "cancelled") return `<div class="note warn">Yükleme iptal edildi.</div>`;
-  return `<div class="note bad">${esc(job.hint || "Yükleme başarısız oldu.")}${job.needsLogin ? ` <button class="btn small" data-login>Steam girişi</button>` : ""}</div>`;
+  if (job.status === "success") return `<div class="note ok">${job.preview ? "The preview finished without problems. Nothing was uploaded." : "v" + esc(job.version) + " was uploaded to Steam" + (job.buildId ? " (BuildID " + esc(job.buildId) + ")." : ".")}</div>`;
+  if (job.status === "cancelled") return `<div class="note warn">The upload was cancelled.</div>`;
+  return `<div class="note bad">${esc(job.hint || "The upload failed.")}${job.needsLogin ? ` <button class="btn small" data-login>Steam login</button>` : ""}</div>`;
 }
 
-const WAIT = "steamcmd başlatılıyor… İlk çalıştırmada kendini güncellemesi birkaç dakika sürebilir.";
+const WAIT = "Starting steamcmd… The first run can take a few minutes while it updates itself.";
 
-// Tam ekran yukleme ekrani. Yuzde ancak steamcmd bildirirse gosterilir.
+// Full-screen upload screen. A percentage is only shown when steamcmd reports one.
 function drawLoader() {
   const el = $("loader");
   if (!job || !loaderOpen) { el.hidden = true; el.innerHTML = ""; return; }
@@ -472,29 +535,29 @@ function drawLoader() {
   const size = sc ? fmtBytes(sc.depots.reduce((a, d) => a + d.bytes, 0)) : "";
   const running = job.status === "running";
   const stages = STAGES.map((label, i) => ({ label, i })).filter((s) => !(job.preview && s.i === 3));
-  if (job.preview) stages[2].label = "Dosyalar kontrol ediliyor";
+  if (job.preview) stages[2].label = "Checking files";
   const list = stages.map((s) => {
     const done = !running ? job.status === "success" : s.i < job.stage;
     const now = running && s.i === job.stage;
-    return `<li class="${done ? "done" : now ? "now" : ""}">${esc(s.label)}${now && job.percent != null ? " · %" + Math.round(job.percent) : ""}</li>`;
+    return `<li class="${done ? "done" : now ? "now" : ""}">${esc(s.label)}${now && job.percent != null ? " · " + Math.round(job.percent) + "%" : ""}</li>`;
   }).join("");
   let ring, title, bar, actions, note = "";
   if (running) {
     ring = `<div class="ring"></div>`;
-    title = job.preview ? "Önizleme çalışıyor" : "v" + esc(job.version) + " Steam'e yükleniyor";
+    title = job.preview ? "Running preview" : "Uploading v" + esc(job.version) + " to Steam";
     const detail = phaseDetail(job);
     bar = (job.overall != null && job.stage >= 1
       ? `<div class="bar big"><i style="width:${Math.max(2, Math.min(100, job.overall))}%"></i></div>`
       : `<div class="bar big indet"><i></i></div>`)
-      + `<div class="eta"><b>${job.overall != null && job.stage >= 1 ? "%" + job.overall : ""}</b><span>${esc(etaText(job))}</span></div>`
+      + `<div class="eta"><b>${job.overall != null && job.stage >= 1 ? job.overall + "%" : ""}</b><span>${esc(etaText(job))}</span></div>`
       + (detail ? `<div class="help eta-detail">${esc(detail)}</div>` : "");
-    actions = `<button class="btn" id="ldHide">Arka planda sürdür</button><button class="btn danger" id="ldCancel">İptal et</button>`;
+    actions = `<button class="btn" id="ldHide">Continue in background</button><button class="btn danger" id="ldCancel">Cancel</button>`;
   } else {
     const kind = job.status === "success" ? "ok" : job.status === "cancelled" ? "warn" : "bad";
     ring = `<div class="ring ${kind}">${kind === "ok" ? "✓" : kind === "warn" ? "–" : "!"}</div>`;
-    title = job.status === "success" ? (job.preview ? "Önizleme tamam" : "v" + esc(job.version) + " yüklendi") : job.status === "cancelled" ? "İptal edildi" : "Yükleme başarısız";
+    title = job.status === "success" ? (job.preview ? "Preview finished" : "v" + esc(job.version) + " uploaded") : job.status === "cancelled" ? "Cancelled" : "Upload failed";
     bar = `<div class="bar"><i style="width:${job.status === "success" ? 100 : 0}%"></i></div>`;
-    actions = `<button class="btn primary" id="ldHide">Kapat</button>`;
+    actions = `<button class="btn primary" id="ldHide">Close</button>`;
     note = resultNote();
   }
   const log = $("ldLog");
@@ -505,9 +568,9 @@ function drawLoader() {
     <div class="sub">${esc(p ? p.name : "")}${size ? " · " + size : ""} · ${fmtDuration(job.elapsed)}</div>
     ${bar}
     <ol class="stages">${list}</ol>
-    ${job.summary ? `<div class="help">Önceki build'e göre: ${esc(job.summary)}</div>` : running && job.stage === 2 ? `<div class="help">Steam yalnızca değişen dosyaları yükler; önce tüm klasör taranır, büyük oyunlarda bu birkaç dakika sürer.</div>` : ""}
+    ${job.summary ? `<div class="help">Compared to the previous build: ${esc(job.summary)}</div>` : running && job.stage === 2 ? `<div class="help">Steam only uploads changed files. The whole folder is scanned first; for big games this takes a few minutes.</div>` : ""}
     ${note}
-    <details ${loaderLog ? "open" : ""} id="ldDetails"><summary>steamcmd günlüğü</summary><div class="log" id="ldLog">${esc(job.lines.join("\n") || WAIT)}</div></details>
+    <details ${loaderLog ? "open" : ""} id="ldDetails"><summary>steamcmd log</summary><div class="log" id="ldLog">${esc(job.lines.join("\n") || WAIT)}</div></details>
     <div class="loader-actions">${actions}</div>
   </div>`;
   el.hidden = false;
@@ -527,10 +590,10 @@ function drawRun() {
   if (!job || job.projectId !== sel) { box.innerHTML = ""; return; }
   let head, note = "";
   if (job.status === "running") {
-    const eta = job.eta != null ? " · " + fmtEta(job.eta) + " kaldı" : "";
-    head = `<b><span class="spin"></span>${job.preview ? "Önizleme" : "v" + esc(job.version) + " yükleniyor"}… <span class="help">${esc(STAGES[job.stage] || "")}${job.overall != null && job.stage >= 1 ? " · %" + job.overall : ""}${eta} · ${fmtDuration(job.elapsed)}</span></b><span class="row"><button class="btn small" id="showLoader">Tam ekran</button><button class="btn small danger" id="cancelBtn">İptal et</button></span>`;
+    const eta = job.eta != null ? " · " + fmtEta(job.eta) + " left" : "";
+    head = `<b><span class="spin"></span>${job.preview ? "Preview" : "Uploading v" + esc(job.version)}… <span class="help">${esc(STAGES[job.stage] || "")}${job.overall != null && job.stage >= 1 ? " · " + job.overall + "%" : ""}${eta} · ${fmtDuration(job.elapsed)}</span></b><span class="row"><button class="btn small" id="showLoader">Full screen</button><button class="btn small danger" id="cancelBtn">Cancel</button></span>`;
   } else {
-    head = `<b>Son çalışma</b><button class="btn small ghost" id="closeRun">Kapat</button>`;
+    head = `<b>Last run</b><button class="btn small ghost" id="closeRun">Close</button>`;
     note = resultNote();
   }
   const wait = job.status === "running" && !job.lines.length ? WAIT : "";
@@ -548,111 +611,58 @@ function drawRun() {
 async function steamLogin() {
   try {
     await call("login");
-    toast("Açılan \"Steam girişi\" sekmesinde şifreni ve Steam Guard kodunu gir. İşlem bitince sekmeyi kapatabilirsin; oturum hatırlanır.", 9000);
-  } catch (e) { toast(e.message); }
+    toast("Enter your password and Steam Guard code in the \"Steam login\" tab. Close the tab when it's done; the login is remembered.", 9000);
+  } catch (e) { toast(e.message, 7000); }
 }
 
-// ---- ayarlar sayfasi ----------------------------------------------------------
+// ---- settings page ----------------------------------------------------------
 function openSettings(t) {
   view = "settings";
   if (t) tab = t;
   closeModal();
   render();
+  refreshSteam(true);
 }
 
-const TABS = [["general", "Genel"], ["look", "Görünüm"], ["notify", "Bildirimler"]];
+const TABS = [["general", "General"], ["look", "Appearance"], ["notify", "Notifications"]];
 
 function settingsView() {
   if (!TABS.some(([id]) => id === tab)) tab = "general";
   const tabs = TABS.map(([id, name]) => `<button class="tab ${tab === id ? "on" : ""}" data-tab="${id}">${name}</button>`).join("");
   const pane = { general: generalPane, look: lookPane, notify: notifyPane }[tab]();
-  return `<div class="settings"><nav class="tabs"><h1>Ayarlar</h1>${tabs}<button class="tab" id="backBtn" style="margin-top:12px">← Oyunlara dön</button></nav><div class="pane">${pane}</div></div>`;
+  return `<div class="settings"><nav class="tabs"><h1>Settings</h1>${tabs}<button class="tab" id="backBtn" style="margin-top:12px">← Back to games</button></nav><div class="pane">${pane}</div></div>`;
 }
 
 const toggle = (key, on) => `<label class="toggle"><input type="checkbox" data-set="${key}" ${on ? "checked" : ""}><i></i></label>`;
 const setrow = (title, help, ctl, cls = "") => `<div class="setrow ${cls}"><div class="lbl"><b>${title}</b>${help ? `<span class="help">${help}</span>` : ""}</div><div class="ctl">${ctl}</div></div>`;
 const seg = (key, value, items) => `<div class="seg">${items.map(([v, n]) => `<button data-seg="${key}" data-v="${v}" class="${value === v ? "on" : ""}">${n}</button>`).join("")}</div>`;
+const okText = (text) => `<span class="done" style="color:var(--ok)">${text}</span>`;
+const badText = (text) => `<span style="color:var(--bad)">${text}</span>`;
 
-function generalPane() {
-  const s = S.settings;
-  return `<section class="card"><h2>Steam</h2><div class="card-body">
-      <div class="grid">
-        <label class="f full">Steam kullanıcı adı (giriş adın, görünen adın değil)
-          <span class="row"><input type="text" id="sUser" value="${esc(s.username)}" spellcheck="false" autocomplete="off"><button class="btn" id="sUserSave">Kaydet</button></span>
-          <span class="help">Şifre burada sorulmaz ve saklanmaz. Girişi "Steam girişi" ile açılan Vice terminal sekmesinde steamcmd'ye bir kez sen yaparsın.</span>
-        </label>
-        <label class="f full">steamcmd yolu
-          <span class="row"><input type="text" id="sCmd" value="${esc(s.steamcmdPath)}" placeholder="${esc(S.steamcmd || "…\\sdk\\tools\\ContentBuilder\\builder\\steamcmd.exe")}" spellcheck="false"><button class="btn" id="sCmdPick">Gözat…</button><button class="btn" id="sCmdSave">Kaydet</button></span>
-          <span class="help">${S.steamcmd ? "Kullanılan: " + esc(S.steamcmd) : "Otomatik bulunamadı. Steamworks SDK içindeki tools/ContentBuilder/builder klasöründedir."}</span>
-        </label>
-      </div>
-      <div class="err" id="sErr"></div>
-    </div></section>
-    <section class="card" id="sdkCard">${sdkCard()}</section>
-    <section class="card"><h2>Veriler</h2>
-      ${setrow("Eski Buhar'dan içe aktar", "Python sürümünün <code>data</code> klasörünü seç; oyunlar, geçmiş ve günlükler kopyalanır. Var olan kayıtlar korunur.", `<button class="btn" id="sImport">Klasör seç…</button>`)}
-      ${setrow("Veri klasörü", `<code>${esc(S.dataDir)}</code>`, `<button class="btn" id="sData">Gezgin'de aç</button>`)}
+function steamCard() {
+  const s = steam;
+  let rows;
+  if (!s) rows = `<div class="card-body help">Reading Steam Core…</div>`;
+  else if (!s.available || s.error) rows = `<div class="card-body"><div class="note bad" style="margin:0">${esc(s.error || "Steam Core is not available.")}</div></div>`;
+  else {
+    const sdk = s.sdk && s.sdk.version ? `v${esc(s.sdk.version)}${s.sdk.date ? " · " + esc(s.sdk.date) : ""}${s.sdk.busy ? " · " + (s.sdk.busy === "zip" ? "installing…" : "updating steamcmd…") : ""}` : "";
+    rows = setrow("Steam username", s.username ? okText(esc(s.username) + " ✓") : badText("Not set"), "")
+      + setrow("steamcmd", s.steamcmdFound ? okText("Found ✓") + `<br><code>${esc(s.steamcmdPath)}</code>` : badText("Not found"), "")
+      + setrow("Steamworks SDK", sdk || "Not found (steamcmd is not inside an SDK folder)", "");
+  }
+  return `<section class="card"><h2>Steam</h2>
+      <div class="card-body help" style="padding-bottom:0">Your Steam username, steamcmd and the Steamworks SDK are managed by <b>Steam Core</b> and shared with other Steam modules. Your password is never stored: you sign in once in a terminal tab and steamcmd remembers the login.</div>
+      ${rows}
+      <div class="setrow"><span></span><div class="ctl"><button class="btn" id="sLogin" ${steamReady() ? "" : "disabled"}>Steam login</button><button class="btn primary" id="sCore">Open Steam Core settings</button></div></div>
     </section>`;
 }
 
-// "23th July 2026" -> "23 Temmuz 2026"
-const AYLAR = { january: "Ocak", february: "Şubat", march: "Mart", april: "Nisan", may: "Mayıs", june: "Haziran", july: "Temmuz", august: "Ağustos", september: "Eylül", october: "Ekim", november: "Kasım", december: "Aralık" };
-function trDate(d) {
-  const m = /(\d{1,2})\w*\s+([A-Za-z]+)\s+(\d{4})/.exec(d || "");
-  return m && AYLAR[m[2].toLowerCase()] ? `${+m[1]} ${AYLAR[m[2].toLowerCase()]} ${m[3]}` : d || "";
-}
-
-function sdkCard() {
-  if (!sdk) return `<h2>Steamworks SDK</h2><div class="card-body help">Okunuyor…</div>`;
-  const cmd = sdk.steamcmd;
-  const busy = sdkBusy || sdk.busy;
-  const sdkText = sdk.version
-    ? `<b>v${esc(sdk.version)}</b>${sdk.date ? " · " + esc(trDate(sdk.date)) : ""}<br><code>${esc(sdk.root)}</code>`
-    : "Kurulu SDK bulunamadı. steamcmd, Steamworks SDK klasörünün içinde (tools/ContentBuilder/builder) olmalı.";
-  const zipBtn = sdk.root
-    ? `<button class="btn ${sdkArm ? "primary" : ""}" id="sdkZip" ${busy ? "disabled" : ""}>${busy === "zip" ? "Kuruluyor…" : sdkArm ? "Zip'i seç ve kur" : "İndirilen zip'ten güncelle"}</button>`
-    : "";
-  return `<h2>Steamworks SDK</h2>
-    ${setrow("Kurulu SDK", sdkText,
-      `<button class="btn" id="sdkPage">Yeni sürümü indir ↗</button>${zipBtn}`)}
-    ${sdkArm ? `<div class="help" style="padding:0 18px 12px">Steamworks'ten indirdiğin <code>steamworks_sdk_XXX.zip</code> dosyasını seç. Dosyalar SDK klasörüne kopyalanır; <code>tools/ContentBuilder</code> içindeki mevcut dosyalara (Steam girişin, betikler, çıktılar) dokunulmaz.</div>` : ""}
-    ${setrow("steamcmd", cmd
-      ? `Sürüm <b>${esc(cmd.build)}</b> · son çalışma ${esc(cmd.seenAt)}<br>Her yüklemenin başında kendini zaten günceller.`
-      : "Henüz çalıştırılmamış.",
-      `<button class="btn" id="sdkCmd" ${busy ? "disabled" : ""}>${busy === "steamcmd" ? "Güncelleniyor…" : "Şimdi güncelle"}</button>`)}
-    <div class="err" id="sdkErr" style="padding:0 18px 12px;margin:0"></div>`;
-}
-
-async function loadSdk() {
-  try { sdk = await call("sdkInfo"); } catch { sdk = { version: "", steamcmd: null, root: "" }; }
-  drawSdk();
-}
-
-function drawSdk(error) {
-  const el = $("sdkCard");
-  if (!el) return;
-  el.innerHTML = sdkCard();
-  if (error) $("sdkErr").textContent = error;
-  $("sdkPage").onclick = () => call("openExternal", { url: sdk.downloadPage });
-  if ($("sdkCmd")) $("sdkCmd").onclick = async () => {
-    sdkBusy = "steamcmd"; drawSdk();
-    try {
-      const r = await call("sdkUpdateSteamcmd");
-      sdk = r.info; sdkBusy = ""; drawSdk();
-      toast(r.changed ? "steamcmd güncellendi: " + r.build : "steamcmd zaten güncel (" + r.build + ").");
-    } catch (e) { sdkBusy = ""; drawSdk(e.message); }
-  };
-  if ($("sdkZip")) $("sdkZip").onclick = async () => {
-    if (!sdkArm) { sdkArm = true; drawSdk(); return; }
-    const pick = await call("pickFile", { title: "Steamworks SDK zip dosyasını seç", zip: true });
-    if (!pick.path) return;
-    sdkArm = false; sdkBusy = "zip"; drawSdk();
-    try {
-      const r = await call("sdkInstallZip", { path: pick.path });
-      sdk = r.info; sdkBusy = ""; drawSdk();
-      toast(`SDK v${r.version} kuruldu: ${r.copied} dosya güncellendi, ContentBuilder'daki ${r.kept} dosya korundu.`, 6000);
-    } catch (e) { sdkBusy = ""; drawSdk(e.message); }
-  };
+function generalPane() {
+  return `${steamCard()}
+    <section class="card"><h2>Data</h2>
+      ${setrow("Import from an older version", "Choose an old data folder (the one with <code>config.json</code>); games, history and logs are copied. Existing entries are kept.", `<button class="btn" id="sImport">Choose folder…</button>`)}
+      ${setrow("Data folder", `<code>${esc(S.dataDir)}</code>`, `<button class="btn" id="sData">Open in Explorer</button>`)}
+    </section>`;
 }
 
 function lookPane() {
@@ -665,22 +675,22 @@ function lookPane() {
   }).join("");
   const accents = ACCENTS.map((c) => `<button class="acc ${s.accent === c ? "on" : ""}" data-accent="${c}" style="background:${c}" title="${c}"></button>`).join("");
   const custom = s.accent && !ACCENTS.includes(s.accent);
-  return `<section class="card"><h2>Tema</h2><div class="themes">${themes}</div></section>
-    <section class="card"><h2>Renk ve biçim</h2>
-      ${setrow("Vurgu rengi", "Düğmeler, seçili öğeler ve ilerleme çubuğu bu rengi kullanır.", `<div class="accents"><button class="btn small ghost ${!s.accent ? "on" : ""}" data-accent="">Temanınki</button>${accents}<label class="acc custom ${custom ? "on" : ""}" title="Özel renk"><input type="color" id="accCustom" value="${esc(s.accent || "#62b0ff")}"></label></div>`)}
-      ${setrow("Yazı boyutu", "Tüm arayüzü büyütür ya da küçültür.", `<input type="range" min="80" max="140" step="5" data-range="fontScale" value="${s.fontScale}"><span class="rangeval" id="rv-fontScale">%${s.fontScale}</span>`)}
-      ${setrow("Köşeler", "Kartların ve düğmelerin ne kadar yuvarlak olacağı.", `<input type="range" min="0" max="18" step="1" data-range="radius" value="${s.radius}"><span class="rangeval" id="rv-radius">${s.radius}px</span>`)}
-      ${setrow("Yoğunluk", "Satır aralıkları ve iç boşluklar.", seg("density", s.density, [["compact", "Sıkı"], ["normal", "Normal"], ["comfy", "Ferah"]]))}
-      ${setrow("Yazı tipi", "", seg("font", s.font, [["system", "Segoe UI"], ["bahnschrift", "Bahnschrift"], ["mono", "Monospace"]]))}
-      <div class="setrow"><span></span><div class="ctl"><button class="btn small ghost" id="lookReset">Varsayılana dön</button></div></div>
+  return `<section class="card"><h2>Theme</h2><div class="themes">${themes}</div></section>
+    <section class="card"><h2>Color and style</h2>
+      ${setrow("Accent color", "Buttons, selected items and the progress bar use this color.", `<div class="accents"><button class="btn small ghost ${!s.accent ? "on" : ""}" data-accent="">Theme's</button>${accents}<label class="acc custom ${custom ? "on" : ""}" title="Custom color"><input type="color" id="accCustom" value="${esc(s.accent || "#62b0ff")}"></label></div>`)}
+      ${setrow("Text size", "Makes the whole interface bigger or smaller.", `<input type="range" min="80" max="140" step="5" data-range="fontScale" value="${s.fontScale}"><span class="rangeval" id="rv-fontScale">${s.fontScale}%</span>`)}
+      ${setrow("Corners", "How round cards and buttons are.", `<input type="range" min="0" max="18" step="1" data-range="radius" value="${s.radius}"><span class="rangeval" id="rv-radius">${s.radius}px</span>`)}
+      ${setrow("Density", "Line spacing and padding.", seg("density", s.density, [["compact", "Compact"], ["normal", "Normal"], ["comfy", "Comfy"]]))}
+      ${setrow("Font", "", seg("font", s.font, [["system", "Segoe UI"], ["bahnschrift", "Bahnschrift"], ["mono", "Monospace"]]))}
+      <div class="setrow"><span></span><div class="ctl"><button class="btn small ghost" id="lookReset">Reset to defaults</button></div></div>
     </section>`;
 }
 
 function notifyPane() {
   const s = S.settings;
-  return `<section class="card"><h2>Bildirimler</h2>
-      ${setrow("Masaüstü bildirimi", "Yükleme bitince, başarısız olunca ya da iptal edilince Windows bildirimi gösterir. Buhar sekmesi kapalıyken de çalışır; bildirime tıklayınca oyun açılır.", toggle("notifications", s.notifications))}
-      ${setrow("Sesli uyarı", "Yükleme bitince ses çal.", toggle("soundOnDone", s.soundOnDone))}
+  return `<section class="card"><h2>Notifications</h2>
+      ${setrow("Desktop notification", "Shows a Windows notification when an upload finishes, fails or is cancelled, also while this tab is closed. Click it to open the game.", toggle("notifications", s.notifications))}
+      ${setrow("Sound", "Play a sound when an upload finishes.", toggle("soundOnDone", s.soundOnDone))}
     </section>`;
 }
 
@@ -700,17 +710,10 @@ function bindSettings() {
   $$("[data-seg]").forEach((b) => { b.onclick = () => saveSetting({ [b.dataset.seg]: b.dataset.v }); });
 
   if (tab === "general") {
-    const err = (e) => { $("sErr").textContent = e ? e.message : ""; };
-    $("sUserSave").onclick = async () => { try { S = await call("saveSettings", { username: $("sUser").value }); err(); render(); toast("Kaydedildi."); } catch (e) { err(e); } };
-    $("sUser").onkeydown = (e) => { if (e.key === "Enter") $("sUserSave").click(); };
-    $("sCmdSave").onclick = async () => { try { S = await call("saveSettings", { steamcmdPath: $("sCmd").value }); err(); render(); toast("Kaydedildi."); } catch (e) { err(e); } };
-    $("sCmdPick").onclick = pickSteamcmd;
-    $("sImport").onclick = async () => {
-      const r = await call("pickFolder", { title: "Eski Buhar'ın data klasörünü seç", start: legacy[0] });
-      if (r.path) importLegacy(r.path);
-    };
+    $("sCore").onclick = openSteamCore;
+    $("sLogin").onclick = steamLogin;
+    $("sImport").onclick = importFolder;
     $("sData").onclick = () => call("openDataDir");
-    if (sdk) drawSdk(); else loadSdk();
   }
 
   if (tab === "look") {
@@ -723,18 +726,17 @@ function bindSettings() {
       const key = r.dataset.range;
       r.oninput = () => {
         const v = +r.value;
-        $("rv-" + key).textContent = key === "fontScale" ? "%" + v : v + "px";
+        $("rv-" + key).textContent = key === "fontScale" ? v + "%" : v + "px";
         if (key === "radius" || key === "fontScale") applyLook({ ...S.settings, [key]: v });
         clearTimeout(saveTimer);
         saveTimer = setTimeout(() => saveSetting({ [key]: v }, false), 250);
       };
     });
-    $("lookReset").onclick = () => saveSetting({ theme: "buhar", accent: "", fontScale: 100, radius: 10, density: "normal", font: "system" });
+    $("lookReset").onclick = () => saveSetting({ theme: "steam", accent: "", fontScale: 100, radius: 10, density: "normal", font: "system" });
   }
-
 }
 
-// ---- pencereler -----------------------------------------------------------
+// ---- dialogs --------------------------------------------------------------
 function openModal(html) {
   $("modal").innerHTML = html;
   $("overlay").hidden = false;
@@ -745,11 +747,11 @@ function openModal(html) {
 function closeModal() { $("overlay").hidden = true; $("modal").innerHTML = ""; }
 
 function confirmBox(title, text, action, fn) {
-  openModal(`<h2>${esc(title)}</h2><p class="help" style="font-size:13px">${esc(text)}</p><div class="foot"><button class="btn" data-close>Vazgeç</button><button class="btn danger" id="okBtn">${esc(action)}</button></div>`);
+  openModal(`<h2>${esc(title)}</h2><p class="help" style="font-size:13px">${esc(text)}</p><div class="foot"><button class="btn" data-close>Cancel</button><button class="btn danger" id="okBtn">${esc(action)}</button></div>`);
   $("okBtn").onclick = async () => { closeModal(); try { await fn(); } catch (e) { toast(e.message); } };
 }
 
-let pd = null; // duzenlenen oyun taslagi
+let pd = null; // game being edited
 
 function openProject(p) {
   pd = p ? JSON.parse(JSON.stringify(p)) : { id: "", name: "", appId: "", depots: [{ id: "", path: "", exclude: [] }], branches: ["beta"], repoPath: "", color: "" };
@@ -771,34 +773,34 @@ function readProject() {
 function drawProject(error) {
   const depots = pd.depots.map((d, i) => `<div class="depot">
       <label class="f">Depot ID<input type="text" id="dId${i}" value="${esc(d.id)}" placeholder="${esc(pd.appId ? String(+pd.appId + 1) : "1001")}" spellcheck="false"></label>
-      <label class="f">Build klasörü (oyunun .exe dosyasının olduğu klasör)
-        <span class="row"><input type="text" id="dPath${i}" value="${esc(d.path)}" spellcheck="false"><button class="btn" data-browse="dPath${i}">Seç…</button></span>
+      <label class="f">Build folder (the folder with the game's .exe)
+        <span class="row"><input type="text" id="dPath${i}" value="${esc(d.path)}" spellcheck="false"><button class="btn" data-browse="dPath${i}">Browse…</button></span>
       </label>
-      <label class="f full">Yüklenmeyecek dosyalar (virgülle ayır)
-        <span class="row"><input type="text" id="dEx${i}" value="${esc((d.exclude || []).join(", "))}" placeholder="*.pdb" spellcheck="false"><button class="btn" data-unity="${i}" title="Unity'nin gönderilmemesi gereken klasörlerini ekler">Unity önerisi</button>${pd.depots.length > 1 ? `<button class="btn danger" data-rm="${i}">Kaldır</button>` : ""}</span>
+      <label class="f full">Files to exclude (comma separated)
+        <span class="row"><input type="text" id="dEx${i}" value="${esc((d.exclude || []).join(", "))}" placeholder="*.pdb" spellcheck="false"><button class="btn" data-unity="${i}" title="Adds the Unity folders that should not be shipped">Unity preset</button>${pd.depots.length > 1 ? `<button class="btn danger" data-rm="${i}">Remove</button>` : ""}</span>
       </label>
     </div>`).join("");
-  const colors = PROJECT_COLORS.map((c) => `<button class="acc ${pd.color === c ? "on" : ""}" data-pcolor="${c}" style="background:${c || "var(--accent)"}" title="${c ? c : "Vurgu rengi"}"></button>`).join("");
-  openModal(`<h2>${pd.id ? "Oyunu düzenle" : "Oyun ekle"}</h2>
+  const colors = PROJECT_COLORS.map((c) => `<button class="acc ${pd.color === c ? "on" : ""}" data-pcolor="${c}" style="background:${c || "var(--accent)"}" title="${c ? c : "Accent color"}"></button>`).join("");
+  openModal(`<h2>${pd.id ? "Edit game" : "Add game"}</h2>
     <div class="grid">
-      <label class="f">Oyunun adı<input type="text" id="pName" value="${esc(pd.name)}"></label>
+      <label class="f">Game name<input type="text" id="pName" value="${esc(pd.name)}"></label>
       <label class="f">App ID<input type="text" id="pApp" value="${esc(pd.appId)}" placeholder="480" spellcheck="false"></label>
-      <div class="f full">Kenar çubuğundaki renk<div class="colors">${colors}</div></div>
+      <div class="f full">Sidebar color<div class="colors">${colors}</div></div>
     </div>
-    <div class="side-title" style="padding:18px 0 8px">Depotlar</div>
+    <div class="side-title" style="padding:18px 0 8px">Depots</div>
     ${depots}
-    <button class="btn dashed" id="addDepot">+ Depot ekle</button>
+    <button class="btn dashed" id="addDepot">+ Add depot</button>
     <div class="grid" style="margin-top:16px">
-      <label class="f">Beta dalları (virgülle ayır)<input type="text" id="pBranches" value="${esc((pd.branches || []).join(", "))}" placeholder="beta, test" spellcheck="false">
-        <span class="help">Dalı önce Steamworks'te oluşturmuş olman gerekir.</span></label>
-      <label class="f">Kaynak kod klasörü (isteğe bağlı)
-        <span class="row"><input type="text" id="pRepo" value="${esc(pd.repoPath)}" spellcheck="false"><button class="btn" data-browse="pRepo">Seç…</button></span>
-        <span class="help">Git deposuysa her yüklemeye commit kimliği yazılır; Unity projesiyse sürüm oradan önerilir.</span></label>
+      <label class="f">Beta branches (comma separated)<input type="text" id="pBranches" value="${esc((pd.branches || []).join(", "))}" placeholder="beta, test" spellcheck="false">
+        <span class="help">Create the branch in Steamworks first.</span></label>
+      <label class="f">Source folder (optional)
+        <span class="row"><input type="text" id="pRepo" value="${esc(pd.repoPath)}" spellcheck="false"><button class="btn" data-browse="pRepo">Browse…</button></span>
+        <span class="help">If it is a git repository, each upload records the commit; if it is a Unity project, the version is suggested from it.</span></label>
     </div>
     <div class="err" id="pErr">${esc(error || "")}</div>
     <div class="foot">
-      ${pd.id ? `<button class="btn danger" id="pDelete">Oyunu sil</button>` : "<span></span>"}
-      <span class="row"><button class="btn" data-close>Vazgeç</button><button class="btn primary" id="pSave">Kaydet</button></span>
+      ${pd.id ? `<button class="btn danger" id="pDelete">Delete game</button>` : "<span></span>"}
+      <span class="row"><button class="btn" data-close>Cancel</button><button class="btn primary" id="pSave">Save</button></span>
     </div>`);
   $("addDepot").onclick = () => { readProject(); pd.depots.push({ id: "", path: "", exclude: [] }); drawProject(); };
   $$("[data-rm]").forEach((b) => { b.onclick = () => { readProject(); pd.depots.splice(+b.dataset.rm, 1); drawProject(); }; });
@@ -811,7 +813,7 @@ function drawProject(error) {
   }; });
   $$("[data-browse]").forEach((b) => { b.onclick = async () => {
     const field = b.dataset.browse;
-    const r = await call("pickFolder", { start: $(field).value || undefined, title: field === "pRepo" ? "Kaynak kod klasörünü seç" : "Build klasörünü seç" });
+    const r = await call("pickFolder", { start: $(field).value || undefined, title: field === "pRepo" ? "Choose the source folder" : "Choose the build folder" });
     if (r.path) $(field).value = r.path;
   }; });
   $("pSave").onclick = async () => {
@@ -823,15 +825,15 @@ function drawProject(error) {
       closeModal(); render(); loadScan();
     } catch (e) { $("pErr").textContent = e.message; }
   };
-  if ($("pDelete")) $("pDelete").onclick = () => confirmBox(`"${pd.name}" silinsin mi?`, "Oyun bu araçtan kaldırılır. Sürüm geçmişi kayıtları ve Steam'deki build'ler olduğu gibi kalır.", "Oyunu sil", async () => { S = await call("deleteProject", { id: pd.id }); remember(""); render(); loadScan(); });
+  if ($("pDelete")) $("pDelete").onclick = () => confirmBox(`Delete "${pd.name}"?`, "The game is removed from this tool. Its history entries and the builds on Steam stay as they are.", "Delete game", async () => { S = await call("deleteProject", { id: pd.id }); remember(""); render(); loadScan(); });
 }
 
 async function openLog(id) {
   const r = await call("log", { id });
-  openModal(`<h2>steamcmd günlüğü</h2><div class="log" style="max-height:60vh">${esc(r.text || "Bu kayıt için günlük yok.")}</div><div class="foot"><span></span><button class="btn primary" data-close>Kapat</button></div>`);
+  openModal(`<h2>steamcmd log</h2><div class="log" style="max-height:60vh">${esc(r.text || "No log for this entry.")}</div><div class="foot"><span></span><button class="btn primary" data-close>Close</button></div>`);
 }
 
-// ---- baslangic ------------------------------------------------------------
+// ---- start ----------------------------------------------------------------
 $("settingsBtn").onclick = () => (view === "settings" ? (view = "project", render(), loadScan()) : openSettings());
 $("loginBtn").onclick = steamLogin;
 $("addProjectBtn").onclick = () => openProject(null);
@@ -841,19 +843,23 @@ document.addEventListener("keydown", (e) => {
   else if (e.ctrlKey && e.key === ",") { e.preventDefault(); openSettings(); }
   else if (e.ctrlKey && e.key.toLowerCase() === "n" && $("overlay").hidden) { e.preventDefault(); openProject(null); }
 });
+// Steam Core may have been changed in its own tab: check again when this tab comes back.
+document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") refreshSteam(); });
+window.addEventListener("focus", () => refreshSteam());
 
-window.buhar.on("job", onJob);
-window.buhar.on("finished", onFinished);
-window.buhar.on("toast", (t) => toast(t, 7000));
-window.buhar.on("settings", (s) => { if (S) { S.settings = s; applyLook(s); } });
-window.buhar.on("nav:project", (id) => { view = "project"; remember(id); closeModal(); render(); loadScan(); });
+window.uploader.on("job", onJob);
+window.uploader.on("started", onStarted);
+window.uploader.on("finished", onFinished);
+window.uploader.on("toast", (t) => toast(t, 7000));
+window.uploader.on("steam", (s) => setSteam(s));
+window.uploader.on("settings", (s) => { if (S) { S.settings = s; applyLook(s); } });
+window.uploader.on("nav:project", (id) => { view = "project"; remember(id); closeModal(); render(); loadScan(); });
 
 (async function init() {
-  try { sel = localStorage.getItem("buhar.sel") || ""; } catch { sel = ""; }
+  try { sel = localStorage.getItem("spu.sel") || ""; } catch { sel = ""; }
   S = await call("state");
   if (!S.projects.length) {
-    try { standalone = await call("standaloneData"); } catch { standalone = null; }
-    if (!standalone || !standalone.found) legacy = await call("legacyCandidates");
+    try { migration = await call("migrationSources"); } catch { migration = []; }
   }
   if (S.running) {
     const e = S.history.find((x) => x.id === S.runningEntry);
@@ -866,4 +872,5 @@ window.buhar.on("nav:project", (id) => { view = "project"; remember(id); closeMo
   }
   render();
   loadScan();
+  refreshSteam(true);
 })();

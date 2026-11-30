@@ -1,16 +1,16 @@
 "use strict";
-// SteamPipe build betiklerini (.vdf) uretir.
-// Bicim, Steamworks SDK icindeki tools/ContentBuilder/scripts orneklerini izler.
+// Writes the SteamPipe build scripts (.vdf).
+// The format follows the samples in the Steamworks SDK's tools/ContentBuilder/scripts.
 
 const path = require("path");
 
-// VDF degerine konamayacak karakterleri temizler (tirnak, satir sonu).
+// Removes characters a VDF value can't hold (quotes, line breaks).
 function clean(value) {
   return String(value).replace(/"/g, "'").replace(/[\r\n]/g, " ").trim();
 }
 
-// [anahtar, deger] listesini VDF metnine cevirir. Deger dizi ise ic ice blok olur.
-// Ayni anahtar birden fazla kez kullanilabilir (ornegin FileExclusion).
+// Turns a list of [key, value] pairs into VDF text. An array value becomes a nested block.
+// A key may appear more than once (for example FileExclusion).
 function dump(name, pairs, level = 0) {
   const tab = "\t".repeat(level);
   const out = [`${tab}"${clean(name)}"`, tab + "{"];
@@ -29,8 +29,8 @@ function withSep(p) {
 
 const depotFileName = (id) => `depot_build_${id}.vdf`;
 
-// steamcmd LocalPath'in ContentRoot'a gore goreli olmasini sart kosar; bu yuzden
-// her depot kendi ContentRoot'unu tam yol olarak verir ve LocalPath hep "*" olur.
+// steamcmd requires LocalPath to be relative to ContentRoot, so every depot sets its own
+// ContentRoot as a full path and LocalPath is always "*".
 function depotBuild(depot) {
   const pairs = [
     ["DepotID", String(depot.id)],
