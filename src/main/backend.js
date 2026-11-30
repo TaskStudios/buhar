@@ -8,6 +8,7 @@ const { app, ipcMain, dialog, shell, Notification } = require("electron");
 const vice = require("vice");
 const { Core, ApiError } = require("./core");
 const { SteamLink, STEAM_CORE, explain } = require("./steamcore");
+const { TOOL_SPECS, createTools } = require("./tools");
 
 const steam = new SteamLink({
   call: (id, name, args, options) => vice.modules.call(id, name, args, options),
@@ -58,6 +59,35 @@ async function pushSteam() {
 }
 vice.on("modules-change", pushSteam);
 vice.on("ui-open", pushSteam);
+
+// ---- AI tools (Agent Tools is optional) ----------------------------------------
+// Agents see them as steampipe-uploader_<name>. Only Agent Tools may run them.
+const tools = createTools(core);
+const fromAgentTools = (ctx, name) => {
+  if (!ctx || ctx.from !== "agent-tools") throw new Error(`${name} is only for Agent Tools.`);
+};
+for (const spec of TOOL_SPECS) {
+  vice.exports.handle("tool:" + spec.name, async (ctx, args, meta) => {
+    fromAgentTools(ctx, "tool:" + spec.name);
+    return tools.handlers[spec.name](args && typeof args === "object" ? args : {}, meta && typeof meta === "object" ? meta : {});
+  });
+}
+vice.exports.handle("tool:$cancel", (ctx, info) => {
+  fromAgentTools(ctx, "tool:$cancel");
+  return tools.cancel(info && info.callId);
+});
+
+async function registerTools() {
+  if (!vice.modules.isAvailable("agent-tools")) return;
+  try {
+    const r = await vice.modules.call("agent-tools", "registerTools", [TOOL_SPECS]);
+    if (r && r.rejected && r.rejected.length) vice.log("agent-tools rejected tools:", JSON.stringify(r.rejected));
+  } catch (err) {
+    vice.log("agent-tools unavailable:", (err && err.code) || "", err && err.message);
+  }
+}
+registerTools();
+vice.on("modules-change", registerTools);
 
 // ---- UI calls --------------------------------------------------------------
 const METHODS = {
