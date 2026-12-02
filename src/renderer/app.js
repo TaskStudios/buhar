@@ -386,7 +386,7 @@ function historyView(p) {
     if (e.branch && e.status === "success") {
       branch = liveIds.has(e.id) ? `<span class="badge live" title="The last build this tool set live on this branch">${esc(e.branch)} · live</span>` : `<span class="badge">${esc(e.branch)}</span>`;
     } else if (e.branch) branch = `<span class="badge">${esc(e.branch)}</span>`;
-    const sub = [e.notes ? esc(e.notes.split("\n")[0]) : "", e.commit ? `git <code>${esc(e.commit)}</code>` : "", e.agent ? `by AI (${esc(e.agent)})` : ""].filter(Boolean).join(" · ");
+    const sub = [e.notes ? esc(e.notes.split("\n")[0]) : "", e.commit ? `git <code>${esc(e.commit)}</code>` : "", e.agent ? `by AI (${esc(e.agent)})` : "", e.by ? `via ${esc(e.by)}` : ""].filter(Boolean).join(" · ");
     const diff = e.summary ? `<div class="sub">${esc(e.summary)}</div>` : "";
     const fail = e.status === "failed" && e.hint ? `<div class="sub" style="color:var(--bad)">${esc(e.hint)}</div>` : "";
     return `<tr>

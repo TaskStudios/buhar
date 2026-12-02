@@ -1,7 +1,7 @@
 {
   "name": "steampipe-uploader",
   "productName": "SteamPipe Uploader",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Upload builds to Steam via SteamPipe and keep a version history of every build (Vice Terminal module).",
   "author": "TaskStudios",
   "license": "UNLICENSED",

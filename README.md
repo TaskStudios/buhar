@@ -84,6 +84,26 @@ loading."*
 - The agents' own permission prompts still apply. Tools are registered when SteamPipe Uploader's
   backend runs (open its tab once after installing Agent Tools).
 
+## For other modules
+
+Other Vice modules (for example **Build Pipeline**) can drive uploads with
+`vice.modules.call("steampipe-uploader", <export>, [args])`. The caller must list
+`"steampipe-uploader"` in `uses` (or `requires`) of its `vice-module.json`; others are refused with
+code `NOT_ALLOWED`. The same rules as in the tab apply: one upload at a time, a version that was
+already uploaded is refused, and no branch is ever set live.
+
+| Export | Arguments | Result |
+| --- | --- | --- |
+| `games` | — | `[{ name, appId, depots: [{ id, path }], branches, lastVersion, repoPath }]` |
+| `suggestVersion` | `{ game }` | `{ game, appId, lastVersion, suggested, reason }` |
+| `upload` | `{ game, version, notes?, preview?, wait? }` | waits (default) and resolves with `{ entryId, status: "success", buildId, version, durationSec, changes, ... }`; rejects with code `UPLOAD_FAILED`, `NEEDS_LOGIN` or `UPLOAD_CANCELLED` (`err.result` has the details). `wait: false` resolves at once with `{ entryId, status: "running" }`. |
+| `status` | `{ entryId? }` | `{ uploading, running, entry }` (or `recent` without `entryId`) |
+| `cancel` | `{ entryId? }` | `{ cancelled }` — only the upload the calling module started |
+
+`game` is a name or App ID. Other refusals (busy: `BUSY`, bad arguments: `BAD_ARGS`, validation:
+`REFUSED`) reject with a readable message. Uploads started this way show "via <module name>" in the
+history.
+
 ## Moving from Buhar
 
 SteamPipe Uploader is the next version of **Buhar**, with a new module id, so Vice gives it a new

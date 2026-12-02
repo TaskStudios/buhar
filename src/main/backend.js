@@ -9,6 +9,7 @@ const vice = require("vice");
 const { Core, ApiError } = require("./core");
 const { SteamLink, STEAM_CORE, explain } = require("./steamcore");
 const { TOOL_SPECS, createTools } = require("./tools");
+const { createModuleApi, authorize, EXPORTS } = require("./moduleApi");
 
 const steam = new SteamLink({
   call: (id, name, args, options) => vice.modules.call(id, name, args, options),
@@ -88,6 +89,26 @@ async function registerTools() {
 }
 registerTools();
 vice.on("modules-change", registerTools);
+
+// ---- Exports for other modules (e.g. Build Pipeline) -------------------------------
+// Callers must list "steampipe-uploader" in "uses" or "requires" of their vice-module.json.
+const listModules = () => { try { return vice.modules.list(); } catch { return []; } };
+const moduleApi = createModuleApi(core, {
+  nameOf: (id) => { const m = listModules().find((x) => x.id === id); return m ? m.name : id; },
+});
+for (const name of EXPORTS) {
+  vice.exports.handle(name, async (ctx, args) => {
+    const from = ctx && ctx.from;
+    authorize(listModules(), from);
+    try {
+      return await moduleApi[name](from, args && typeof args === "object" ? args : {});
+    } catch (err) {
+      // ApiError (validation) -> a plain message with a code callers can branch on
+      if (err instanceof ApiError && !err.code) err.code = "REFUSED";
+      throw err;
+    }
+  });
+}
 
 // ---- UI calls --------------------------------------------------------------
 const METHODS = {

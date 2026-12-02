@@ -152,7 +152,7 @@ class Core extends EventEmitter {
   }
 
   // ---- upload -------------------------------------------------------------
-  // body: { projectId, version, notes?, branch?, preview?, agent? }
+  // body: { projectId, version, notes?, branch?, preview?, agent?, by? }
   async upload(body = {}) {
     if (this.running()) throw new ApiError("An upload is already running.");
     const project = this.store.project(str(body.projectId));
@@ -199,6 +199,8 @@ class Core extends EventEmitter {
     };
     const agent = str(body.agent).slice(0, 32);
     if (agent) entry.agent = agent;
+    const by = str(body.by).slice(0, 64); // another Vice module that started it (e.g. "Build Pipeline")
+    if (by) entry.by = by;
     this.store.history.unshift(entry);
     this.store.saveHistory();
 
